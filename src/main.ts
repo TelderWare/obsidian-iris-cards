@@ -359,12 +359,13 @@ export default class IrisCardsPlugin extends Plugin {
   }
 
   async loadSettings(): Promise<void> {
-    const data = await this.loadData();
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, data);
+    const data = (await this.loadData()) ?? {};
+    // Only known settings: keys from removed features are dropped, and go
+    // from data.json the next time settings are saved.
+    const known = Object.fromEntries(Object.entries(data).filter(([k]) => k in DEFAULT_SETTINGS));
+    this.settings = Object.assign({}, DEFAULT_SETTINGS, known);
     this.settings.desiredRetention = Math.max(0.70, Math.min(0.97, this.settings.desiredRetention));
     if (!MARKING_MODELS.includes(this.settings.claudeModel)) this.settings.claudeModel = DEFAULT_SETTINGS.claudeModel;
-    // Left over from the removed Leitner scheduler.
-    delete (this.settings as unknown as Record<string, unknown>)["scheduler"];
     if (this.settings.anthropicApiKey) {
       this.settings.anthropicApiKey = decryptSecret(this.settings.anthropicApiKey);
     }

@@ -9,8 +9,8 @@ export type ElevenLabsModel = "eleven_flash_v2_5" | "eleven_turbo_v2_5" | "eleve
 export interface IrisCardsSettings {
   // Cards
   cardsFolder: string;
-  // Master switch for every AI-backed feature (generation, LLM marking,
-  // classification). Off by default — the plugin works fully AI-independent.
+  // Master switch for every AI-backed feature (the card writer and AI
+  // marking). Off by default — the plugin works fully AI-independent.
   aiFeatures: boolean;
   // Experimental features (currently: audio-only review mode).
   experimentalMode: boolean;
@@ -36,7 +36,6 @@ export interface IrisCardsSettings {
   // chosen voice always sounds the same.
   elevenLabsModel: ElevenLabsModel;
   audioAutoAdvanceMs: number;
-  audioSilenceMs: number;
   // FSRS optimizer — null means use the built-in defaults.
   fsrsWeights: number[] | null;
   fsrsFitLoss: number | null;
@@ -75,7 +74,6 @@ export const DEFAULT_SETTINGS: IrisCardsSettings = {
   elevenLabsVoiceId: "",
   elevenLabsModel: "eleven_flash_v2_5",
   audioAutoAdvanceMs: 2000,
-  audioSilenceMs: 1500,
   fsrsWeights: null,
   fsrsFitLoss: null,
   fsrsFitBaselineLoss: null,
@@ -233,9 +231,6 @@ export class IrisCardsSettingTab extends PluginSettingTab {
 
       new Setting(containerEl).setName("Auto-advance delay").setDesc("Milliseconds to wait after feedback before showing the next card.").addSlider(sl =>
         sl.setLimits(1000, 5000, 500).setValue(s.audioAutoAdvanceMs).setDynamicTooltip().onChange(async (v) => { s.audioAutoAdvanceMs = v; await save(); }));
-
-      new Setting(containerEl).setName("Silence threshold").setDesc("Milliseconds of silence before recording stops automatically.").addSlider(sl =>
-        sl.setLimits(1000, 3000, 250).setValue(s.audioSilenceMs).setDynamicTooltip().onChange(async (v) => { s.audioSilenceMs = v; await save(); }));
     }
   }
 

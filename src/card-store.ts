@@ -75,9 +75,8 @@ export class CardStore {
    * Read, mutate, and write back a card's QA variants in one step. Dedupes
    * variants with matching (exerciseType, question) both before and after the
    * updater runs so `findIndex(v => v.question === ...)` lookups in the
-   * updater are unambiguous, and any duplicates introduced by appends
-   * (e.g., pregen generating a Q&A whose main + alternate collapse to the
-   * same canonical form after QC) get merged back down.
+   * updater are unambiguous, and any duplicates introduced by appends (the
+   * same card written twice) get merged back down.
    */
   async updateVariants(
     file: TFile,
@@ -287,8 +286,6 @@ export class CardStore {
       fm["repetitions"] = reps + 1;
       appendReviewLog(fm, buildLogEntry(correct, elapsedMs, grade));
 
-      // Left over from the removed Leitner scheduler.
-      delete fm["box"];
       if (cardsFolder) {
         fm["next-due"] = computeNextDue(
           this.app, cardsFolder, newS,

@@ -72,17 +72,6 @@
   gap: 4px;
 }
 
-.iris-box-info {
-  font-size: var(--font-ui-small);
-  color: var(--text-muted);
-}
-
-.iris-progress-info {
-  font-size: var(--font-ui-small);
-  color: var(--text-faint);
-  margin-left: 8px;
-}
-
 .iris-toggle {
   width: 28px;
   height: 28px;
@@ -273,34 +262,6 @@ button.iris-show-btn {
   gap: 12px;
   justify-content: center;
   padding-top: 16px;
-}
-
-button.iris-wrong-btn,
-button.iris-right-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  box-shadow: none;
-  border-radius: var(--radius-s);
-}
-
-.iris-wrong-btn {
-  color: var(--text-error);
-}
-
-.iris-wrong-btn:hover {
-  background: var(--background-modifier-hover);
-}
-
-.iris-right-btn {
-  color: var(--interactive-accent);
-}
-
-.iris-right-btn:hover {
-  background: var(--background-modifier-hover);
 }
 
 button.iris-rate-btn {
@@ -580,7 +541,6 @@ button.iris-card-icon {
   height: 16px;
 }
 
-.iris-goback-btn { top: 10px; left: 14px; }
 .iris-card-menu-btn { top: 10px; right: 14px; }
 
 /* Solve Equation */
@@ -921,42 +881,6 @@ button.iris-appeal-btn:disabled {
   opacity: 0.5;
   cursor: default;
   text-decoration: none;
-}
-
-/* Teaching mode — modal */
-.modal:has(.iris-teaching-modal) {
-  width: 90vw;
-  max-width: 800px;
-  max-height: 80vh;
-}
-
-.iris-teaching-modal {
-  padding: 8px 4px;
-}
-
-.iris-teaching-modal .iris-teaching-content {
-  max-height: 60vh;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  padding: 20px 24px;
-  font-size: 1em;
-  line-height: 1.7;
-}
-
-.iris-teaching-modal .iris-retry-btn {
-  margin-top: 20px;
-  padding: 8px 24px;
-  border-radius: 6px;
-  background: var(--interactive-accent);
-  color: var(--text-on-accent);
-  font-weight: 600;
-  cursor: pointer;
-  border: none;
-  float: right;
-}
-
-.iris-teaching-modal .iris-retry-btn:hover {
-  opacity: 0.9;
 }
 
 /* Peek modal — previews parent note / card file without leaving the review */

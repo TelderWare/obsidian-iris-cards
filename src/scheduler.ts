@@ -29,10 +29,6 @@ export function setFSRSWeights(weights: number[] | null | undefined): void {
   }
 }
 
-export function getFSRSWeights(): number[] {
-  return W.slice();
-}
-
 const DECAY = -0.5;
 const FACTOR = Math.pow(0.9, 1 / DECAY) - 1; // 19/81, so R(t=S) = 0.9
 
@@ -363,10 +359,6 @@ export function forEachCard(app: App, cardsFolder: string, fn: (file: TFile, fm:
     if (isConflictedCopy(child)) continue;
     const cache = app.metadataCache.getFileCache(child);
     if (!cache) continue;
-    // Leftover files from the retired tables feature aren't cards — never
-    // parse one as a card.
-    const kind = cache.frontmatter?.["kind"];
-    if (kind === "table" || kind === "table-state") continue;
     // Not a card yet — see isEmptyNote. CardStore.trashEmptyNotes clears
     // these out once nobody has them open.
     if (isEmptyNote(cache)) continue;

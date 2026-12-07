@@ -98,9 +98,8 @@ export function parseQABlock(fullContent: string): ParsedQA {
 }
 
 /**
- * Merge variants with the same (exerciseType, question) into one.
- * Chosen when the QC pass collapses a Q&A main + alternate to identical strings,
- * or when two generations happen to yield the same canonical form. Preserves
+ * Merge variants with the same (exerciseType, question) into one, as when
+ * the same card is written twice. Preserves
  * the more-reviewed variant's state and unions acceptedAnswers so no user data
  * is lost.
  */
