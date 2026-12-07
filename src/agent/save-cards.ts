@@ -49,11 +49,7 @@ export async function saveAgentCards(
       });
     }
     first = false;
-    await plugin.cardStore.updateVariants(file, (vs, eligible) => {
-      vs.push(...group.map(c => c.variant));
-      // Eligible lists what was made, so nothing reads the card as unfinished.
-      for (const c of group) if (!eligible.includes(c.variant.exerciseType)) eligible.push(c.variant.exerciseType);
-    });
+    await plugin.cardStore.updateVariants(file, (vs) => { vs.push(...group.map(c => c.variant)); });
     await plugin.app.fileManager.processFrontMatter(file, (fm) => { fm[AGENT_MARK] = "agent"; });
     plugin.qaCache.delete(file.path);
     files.push({ file, unit: group[0].unit });

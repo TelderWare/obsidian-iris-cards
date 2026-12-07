@@ -143,6 +143,10 @@ export default class IrisCardsPlugin extends Plugin {
       void this.pregen.pregenerateAll().then(() => this.pregen.queueFactsWithoutCards());
       void this.backfillDisplayTitlesOnce();
       this.maybeAutoOptimizeFSRS();
+      // Card files no longer carry an "Eligible:" line; clear old ones,
+      // including any an older copy of the plugin wrote on another device.
+      void this.cardStore.removeEligibleLines(this.settings.cardsFolder)
+        .catch(e => console.error("[iris-cards] removing Eligible lines failed", e));
       // Catch up on parent-note tag changes made while the plugin was off.
       void this.cardStore.syncInheritedTags(this.settings.cardsFolder);
       this.scheduleEmptyNoteSweep();

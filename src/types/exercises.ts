@@ -47,7 +47,6 @@ export interface QAVariant {
 
 export interface ParsedQA {
   body: string;
-  eligibleTypes: ExerciseType[];
   variants: QAVariant[];
 }
 
