@@ -1,4 +1,6 @@
-import { callClaudeTool, getRelay } from "../api/client";
+import { callClaudeTool, getRelay, hasRelay } from "../api/client";
+import { jevConfigured } from "../api/jev";
+import { jevMatchListItems, JEV_SURE } from "./jev-marking";
 import { type MarkResult, marked, markFailed } from "../types/marking";
 import { normalizeAnswer } from "../utils/text";
 
@@ -101,6 +103,27 @@ export async function markList(
   });
   if (unmatched.length === 0) return finalize();
   const unmatchedItems = unmatched.map(j => filled[j]);
+
+  // Jev first, when it's the chosen marker: one fast request matches every
+  // remaining answer. If every match is sure, or no slower judge is set up,
+  // its matches stand; otherwise the judges below mark the remainder.
+  if (jevConfigured()) {
+    const claudeAvailable = !!apiKey || hasRelay();
+    try {
+      const matches = await jevMatchListItems(question, remaining, unmatchedItems);
+      if (!claudeAvailable || matches.every(m => m.sureness >= 1 - JEV_SURE)) {
+        const taken = new Set<number>();
+        matches.forEach((m, k) => {
+          if (m.match >= 0) { correct[unmatched[k]] = true; taken.add(m.match); }
+        });
+        remaining.splice(0, remaining.length, ...remaining.filter((_, i) => !taken.has(i)));
+        return finalize();
+      }
+    } catch (err) {
+      if (!claudeAvailable) return markFailed(err);
+      console.warn("iris-cards: Jev list marking failed; falling back", err);
+    }
+  }
 
   const relay = getRelay();
   if (relay?.isHFConfigured?.()) {

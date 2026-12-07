@@ -1,4 +1,6 @@
-import { callClaudeTool, getRelay } from "../api/client";
+import { callClaudeTool, getRelay, hasRelay } from "../api/client";
+import { jevConfigured } from "../api/jev";
+import { jevMarkAnswer, isSure } from "./jev-marking";
 import { type MarkResult, marked, markFailed } from "../types/marking";
 
 const JUDGE_PROMPT =
@@ -42,6 +44,20 @@ export async function markAnswer(
     skipNLI?: boolean;
   },
 ): Promise<MarkResult<boolean>> {
+  // Jev first, when it's the chosen marker: it answers in a fraction of a
+  // second. A sure verdict stands; an unsure one goes on to the slower judges
+  // below when one is set up, else Jev's lean decides. If Jev can't be reached
+  // the judges below take over the same way.
+  if (jevConfigured() && userAnswer.trim()) {
+    const claudeAvailable = !!apiKey || hasRelay();
+    try {
+      const p = await jevMarkAnswer(question, correctAnswer, userAnswer);
+      if (isSure(p) || !claudeAvailable) return marked(p >= 0.5);
+    } catch (err) {
+      if (!claudeAvailable) return markFailed(err);
+      console.warn("iris-cards: Jev marking failed; falling back", err);
+    }
+  }
   try {
     // When no canonical answer is provided (e.g. Correct the Mistake), skip NLI
     // and go straight to Claude with an open-ended factual-accuracy prompt.

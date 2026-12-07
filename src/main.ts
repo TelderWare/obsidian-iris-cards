@@ -21,7 +21,8 @@ import { makeFlashcard, createImageOcclusionCard, createCardManually } from "./c
 import { checkAndRepairDueDates } from "./commands/due-date-audit";
 import { groupCards } from "./commands/group-cards";
 import { openStyleNote } from "./agent/style";
-import { aiEnabled } from "./ai";
+import { aiEnabled, jevMarkingEnabled } from "./ai";
+import { configureJev } from "./api/jev";
 import { buildIrisCardsHomepageWidgets } from "./widgets/homepage-widget";
 import { syncFlashcardTask } from "./tasks-bridge";
 
@@ -398,7 +399,16 @@ export default class IrisCardsPlugin extends Plugin {
     if (this.settings.elevenLabsApiKey) {
       this.settings.elevenLabsApiKey = decryptSecret(this.settings.elevenLabsApiKey);
     }
+    if (this.settings.typesafeApiKey) {
+      this.settings.typesafeApiKey = decryptSecret(this.settings.typesafeApiKey);
+    }
     setFSRSWeights(this.settings.fsrsWeights);
+    this.syncMarker();
+  }
+
+  /** Point the marking code at Jev when it's the chosen marker, else clear it. */
+  private syncMarker(): void {
+    configureJev(jevMarkingEnabled(this) ? this.settings.typesafeApiKey : "");
   }
 
   async saveSettings(): Promise<void> {
@@ -409,6 +419,10 @@ export default class IrisCardsPlugin extends Plugin {
     if (toSave.elevenLabsApiKey && !toSave.elevenLabsApiKey.startsWith("enc:")) {
       toSave.elevenLabsApiKey = encryptSecret(toSave.elevenLabsApiKey);
     }
+    if (toSave.typesafeApiKey && !toSave.typesafeApiKey.startsWith("enc:")) {
+      toSave.typesafeApiKey = encryptSecret(toSave.typesafeApiKey);
+    }
+    this.syncMarker();
     await this.saveData(toSave);
   }
 

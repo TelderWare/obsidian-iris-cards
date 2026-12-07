@@ -24,6 +24,10 @@ export interface IrisCardsSettings {
   // card-style preferences it reads on every run.
   cardAgentModel: string;
   cardStylePath: string;
+  // Who marks typed answers: Claude alone, or Jev (TypeSafe's fast decision
+  // model) first, with Claude settling the answers Jev is unsure of.
+  marker: "claude" | "jev";
+  typesafeApiKey: string;
   autoMark: boolean;
   soundFeedback: boolean;
   flashFeedback: boolean;
@@ -65,6 +69,8 @@ export const DEFAULT_SETTINGS: IrisCardsSettings = {
   claudeModel: "claude-sonnet-4-6",
   cardAgentModel: "claude-opus-5-5",
   cardStylePath: "Card style.md",
+  marker: "claude",
+  typesafeApiKey: "",
   autoMark: false,
   soundFeedback: true,
   flashFeedback: true,
@@ -192,7 +198,19 @@ export class IrisCardsSettingTab extends PluginSettingTab {
           .addOption("claude-haiku-4-5-20251001", "Claude Haiku 4.5")
           .setValue(s.claudeModel).onChange(async (v) => { s.claudeModel = v; await save(); }));
 
-      addToggle("Auto-mark", "Let Claude mark your typed answer instead of self-marking.", "autoMark");
+      addToggle("Auto-mark", "Let AI mark your typed answer instead of self-marking.", "autoMark");
+
+      new Setting(containerEl).setName("Marker").setDesc("Jev is TypeSafe's fast decision model: it marks in a fraction of a second, and answers it's unsure of go on to Claude when Claude is set up. Appeals always go to Claude.").addDropdown(d =>
+        d.addOption("claude", "Claude")
+          .addOption("jev", "Jev, then Claude when unsure")
+          .setValue(s.marker).onChange(async (v) => { s.marker = v as "claude" | "jev"; await save(); this.display(); }));
+
+      if (s.marker === "jev") {
+        new Setting(containerEl).setName("TypeSafe API key").setDesc("Key for Jev, from console.typesafe.ai/keys.").addText(t => {
+          t.inputEl.type = "password";
+          t.setPlaceholder("TypeSafe key").setValue(s.typesafeApiKey).onChange(async (v) => { s.typesafeApiKey = v.trim(); await save(); });
+        });
+      }
     }
 
     // ─── Experimental ───────────────────────────────────────
