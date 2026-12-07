@@ -1,6 +1,6 @@
 ﻿import { ItemView, MarkdownRenderer, Notice, TFile, TFolder, WorkspaceLeaf, setIcon } from "obsidian";
 import type IrisCardsPlugin from "../main";
-import { activeModuleFilter, getDueCards, getAllCards, getModules, getParentNoteName, cardHasTag, cardForgettingScore, getWaitingGroups } from "../scheduler";
+import { activeModuleFilter, getDueCards, getAllCards, getModules, getParentNoteName, cardHasTag, cardForgettingScore } from "../scheduler";
 import { playFeedbackSound } from "./feedback-sound";
 import { openCardLibrary } from "./card-library";
 import { EXERCISE_TYPES, exerciseTypeLabel, type QAVariant } from "../types/exercises";
@@ -328,12 +328,12 @@ export class ReviewView extends ItemView {
     }
     if (this.reviewScope?.runThrough) {
       // Card filenames are creation timestamps, so this is writing order.
-      const all = this.filterByScope(getAllCards(this.app, this.plugin.settings.cardsFolder, undefined, nf, true));
+      const all = this.filterByScope(getAllCards(this.app, this.plugin.settings.cardsFolder, undefined, nf));
       return all.sort((a, b) => a.basename.localeCompare(b.basename)).map(f => ({ file: f }));
     }
     const facts = this.filterByScope(this.infiniteMode
-      ? await getAllCards(this.app, this.plugin.settings.cardsFolder, mf, nf, true)
-      : await getDueCards(this.app, this.plugin.settings.cardsFolder, 0, mf, this.plugin.settings.desiredRetention, nf));
+      ? await getAllCards(this.app, this.plugin.settings.cardsFolder, mf, nf)
+      : await getDueCards(this.app, this.plugin.settings.cardsFolder, 0, mf, this.plugin.settings.desiredRetention, nf, this.plugin.settings.newCardsPerDay));
     return facts.map(f => ({ file: f }));
   }
 
@@ -736,7 +736,6 @@ export class ReviewView extends ItemView {
       return;
     } else {
       card.createEl("p", { text: "No cards due for review." });
-      void this.renderWaitingGroups(card);
       void this.renderUnwrittenFacts(card);
     }
 
@@ -755,49 +754,7 @@ export class ReviewView extends ItemView {
   }
 
   /**
-   * Groups with facts still waiting to be started, shown on the done card so
-   * new material is pulled in when the user has capacity, never pushed by a
-   * heuristic. Starting a group member clears its `waiting` flag; the new
-   * item is never-reviewed, so it's due immediately.
-   */
-  private async renderWaitingGroups(card: HTMLElement): Promise<void> {
-    const groups = getWaitingGroups(this.app, this.plugin.settings.cardsFolder);
-    if (groups.length === 0) return;
-    const wrap = card.createDiv({ cls: "iris-waiting-groups" });
-    wrap.createDiv({ cls: "iris-waiting-title", text: "Waiting to be started" });
-
-    for (const g of groups) {
-      const row = wrap.createDiv({ cls: "iris-waiting-row" });
-      row.createSpan({ cls: "iris-waiting-name", text: `${g.name} — ${g.started} of ${g.total} started` });
-      const btn = row.createEl("button", { cls: "iris-waiting-start", text: "Start next" });
-      btn.addEventListener("click", async () => {
-        const file = this.app.vault.getAbstractFileByPath(g.nextPath);
-        if (!(file instanceof TFile)) return;
-        btn.disabled = true;
-        await this.app.fileManager.processFrontMatter(file, (fm) => {
-          delete fm["waiting"];
-        });
-        // The due queue reads the metadata cache, which updates a beat after
-        // the frontmatter write — reload once the change lands (with a
-        // fallback so a missed event can't strand the view).
-        let reloaded = false;
-        const reload = () => {
-          if (reloaded) return;
-          reloaded = true;
-          this.app.metadataCache.offref(ref);
-          this.plugin.updateBadge();
-          void this.loadDueCards();
-        };
-        const ref = this.app.metadataCache.on("changed", (f) => {
-          if (f.path === g.nextPath) reload();
-        });
-        window.setTimeout(reload, 1500);
-      });
-    }
-  }
-
-  /**
-   * Started facts that have no reviewable questions yet — offered on
+   * Facts that have no reviewable questions yet — offered on
    * the done card so you can write them when you have time, rather than only
    * when each one happens to come due. Uses the same scope as the queue.
    */
@@ -805,7 +762,7 @@ export class ReviewView extends ItemView {
     if (this.reviewScope?.kind === "card") return;
     const mf = this.reviewScope ? undefined : activeModuleFilter(this.app, this.plugin.settings.cardsFolder, this.moduleFilter);
     const nf = this.reviewScope?.kind === "note" ? this.reviewScope.value : undefined;
-    const files = this.filterByScope(getAllCards(this.app, this.plugin.settings.cardsFolder, mf, nf, true));
+    const files = this.filterByScope(getAllCards(this.app, this.plugin.settings.cardsFolder, mf, nf));
     const unwritten: ReviewItem[] = [];
     for (const file of files) {
       let variants: QAVariant[] = [];

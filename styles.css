@@ -1496,7 +1496,7 @@ button.iris-author-add-side:hover {
 
 /* Edit pencil on the current review card (bottom-right corner) */
 
-/* Waiting fact groups on the done card — pull-based introduction */
+/* Action rows on the done card (e.g. facts without questions) */
 .iris-waiting-groups {
   margin-top: 20px;
   width: 100%;

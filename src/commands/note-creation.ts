@@ -329,7 +329,7 @@ async function saveCards(
   for (const card of cards) {
     order++;
     const body = contextLine ? `${contextLine}\n\n${card.factText}` : card.factText;
-    const group = groupName ? { name: groupName, order, waiting: false } : undefined;
+    const group = groupName ? { name: groupName, order } : undefined;
     const file = await plugin.cardStore.createCard(cardsFolder, body, source, group);
     plugin.pregen.pregenerateQA(file, plugin.settings.anthropicApiKey);
     saved.push({ file, text: card.factText });

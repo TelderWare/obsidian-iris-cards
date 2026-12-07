@@ -91,7 +91,6 @@ function libraryBase(cardsFolder: string): string {
     "      - note.parent-note",
     "      - note.group",
     "      - note.group-order",
-    "      - note.waiting",
     "      - note.last-reviewed",
     "      - note.next-due",
     "      - note.repetitions",

@@ -75,22 +75,8 @@ export function optimalInterval(stability: number, desiredRetention: number): nu
 }
 
 // ─── Fact groups ────────────────────────────────────────────────────────
-// Cards can carry `group: <human-readable name>`, `group-order: <n>`, and
-// `waiting: true` frontmatter (stamped by bulk capture, freely hand-editable).
-// A waiting card is not reviewable — hidden from the queue and badge — until
-// the user starts it. There is no automatic unlocking: pacing is entirely
-// user-driven (the review view's done card offers "Start next" per group).
-
-/**
- * Groups that still have waiting members, with the lowest-order waiting
- * member as the next one to start. Sorted by name.
- */
-export interface WaitingGroup {
-  name: string;
-  total: number;
-  started: number;
-  nextPath: string;
-}
+// Cards can carry `group: <human-readable name>` and `group-order: <n>`
+// frontmatter (stamped by bulk capture, freely hand-editable).
 
 /** All group names in the cards folder → their highest group-order. Used for
  * name autocomplete at capture time and for appending to an existing group. */
@@ -103,32 +89,6 @@ export function getGroupOrders(app: App, cardsFolder: string): Map<string, numbe
     out.set(name, Math.max(out.get(name) ?? 0, order));
   });
   return out;
-}
-
-export function getWaitingGroups(app: App, cardsFolder: string): WaitingGroup[] {
-  const groups = new Map<string, { total: number; waiting: { path: string; order: number }[] }>();
-  forEachCard(app, cardsFolder, (file, fm) => {
-    const name = fm?.["group"];
-    if (typeof name !== "string" || !name.trim()) return;
-    let g = groups.get(name);
-    if (!g) {
-      g = { total: 0, waiting: [] };
-      groups.set(name, g);
-    }
-    g.total++;
-    if (fm?.["waiting"]) {
-      const order = typeof fm["group-order"] === "number" ? fm["group-order"] as number : Number.MAX_SAFE_INTEGER;
-      g.waiting.push({ path: file.path, order });
-    }
-  });
-
-  const out: WaitingGroup[] = [];
-  for (const [name, g] of groups) {
-    if (g.waiting.length === 0) continue;
-    g.waiting.sort((a, b) => a.order - b.order);
-    out.push({ name, total: g.total, started: g.total - g.waiting.length, nextPath: g.waiting[0].path });
-  }
-  return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 interface DayLoad { total: number; siblings: number }
@@ -437,11 +397,45 @@ export function isNewCardReady(file: TFile, offsetDays = 0): boolean {
   return Date.now() + offsetDays * MS_PER_DAY >= firstDue;
 }
 
-export function getDueCards(app: App, cardsFolder: string, offsetDays = 0, moduleFilter?: Set<string>, desiredRetention = 0.9, noteFilter?: string): TFile[] {
+function localDayStart(ts: number): number {
+  const d = new Date(ts);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
+/**
+ * How many more never-reviewed cards may be introduced on the local day
+ * containing now + `offsetDays`, under a daily cap of `newCardsPerDay`
+ * (Anki's "new cards/day"). A card counts against the day of its first
+ * review, read from its review log — so the cap holds across sessions,
+ * restarts and devices, and a card failed and relearned the same day counts
+ * once. The cap is global: module and note filters don't get separate quotas.
+ */
+export function newCardsRemaining(app: App, cardsFolder: string, newCardsPerDay: number, offsetDays = 0): number {
+  if (!isFinite(newCardsPerDay)) return Infinity;
+  const dayStart = localDayStart(Date.now() + offsetDays * MS_PER_DAY);
+  const dayEnd = dayStart + MS_PER_DAY;
+  let introduced = 0;
+  forEachCard(app, cardsFolder, (_file, fm) => {
+    const log = parseReviewLog(fm);
+    if (log.length === 0) return;
+    const first = log[0].timestamp;
+    if (first >= dayStart && first < dayEnd) introduced++;
+  });
+  return Math.max(0, newCardsPerDay - introduced);
+}
+
+/** Introduction order for new cards: oldest first. Card filenames are
+ * creation timestamps, so this is writing order (stable across devices,
+ * unlike ctime). */
+function byWritingOrder(a: TFile, b: TFile): number {
+  return a.basename.localeCompare(b.basename);
+}
+
+export function getDueCards(app: App, cardsFolder: string, offsetDays = 0, moduleFilter?: Set<string>, desiredRetention = 0.9, noteFilter?: string, newCardsPerDay = Infinity): TFile[] {
   const scored: { file: TFile; overdueRatio: number }[] = [];
+  const fresh: TFile[] = [];
   forEachCard(app, cardsFolder, (file, fm) => {
     if (fm?.["all-suspended"]) return;
-    if (fm?.["waiting"]) return;
     if (noteFilter) {
       const parent = getParentNoteName(fm);
       if (parent !== noteFilter) return;
@@ -458,7 +452,7 @@ export function getDueCards(app: App, cardsFolder: string, offsetDays = 0, modul
       // tests short-term memory, not recall. Infinite/practice mode
       // (getAllCards) deliberately ignores this.
       if (!isNewCardReady(file, offsetDays)) return;
-      scored.push({ file, overdueRatio: Infinity });
+      fresh.push(file);
       return;
     }
 
@@ -482,7 +476,11 @@ export function getDueCards(app: App, cardsFolder: string, offsetDays = 0, modul
     }
   });
   scored.sort((a, b) => b.overdueRatio - a.overdueRatio);
-  return scored.map(s => s.file);
+  // New cards lead the queue, as before, but only as many as today's cap
+  // still allows; the rest wait for a later day.
+  const allowed = Math.min(fresh.length, newCardsRemaining(app, cardsFolder, newCardsPerDay, offsetDays));
+  const newCards = fresh.sort(byWritingOrder).slice(0, allowed);
+  return [...newCards, ...scored.map(s => s.file)];
 }
 
 /** Treat brand-new (never-reviewed) cards as if they have this much chance of being
@@ -528,11 +526,10 @@ export function weightedForgettingPick(app: App, pool: TFile[], showCount: Map<s
   return picked;
 }
 
-export function getAllCards(app: App, cardsFolder: string, moduleFilter?: Set<string>, noteFilter?: string, excludeWaiting = false): TFile[] {
+export function getAllCards(app: App, cardsFolder: string, moduleFilter?: Set<string>, noteFilter?: string): TFile[] {
   const cards: TFile[] = [];
   forEachCard(app, cardsFolder, (file, fm) => {
     if (fm?.["all-suspended"]) return;
-    if (excludeWaiting && fm?.["waiting"]) return;
     if (noteFilter) {
       const parent = getParentNoteName(fm);
       if (parent !== noteFilter) return;
@@ -546,18 +543,18 @@ export function getAllCards(app: App, cardsFolder: string, moduleFilter?: Set<st
   return cards;
 }
 
-export function countDueFromCache(app: App, cardsFolder: string, offsetDays = 0, desiredRetention = 0.9, moduleFilter?: Set<string>): number {
+export function countDueFromCache(app: App, cardsFolder: string, offsetDays = 0, desiredRetention = 0.9, moduleFilter?: Set<string>, newCardsPerDay = Infinity): number {
   let count = 0;
+  let fresh = 0;
   forEachCard(app, cardsFolder, (file, fm) => {
     if (fm?.["all-suspended"]) return;
-    if (fm?.["waiting"]) return;
     if (moduleFilter && moduleFilter.size > 0) {
       const mod = getParentModule(app, fm);
       if (!mod || !moduleFilter.has(mod)) return;
     }
     const lastReviewed = (fm?.["last-reviewed"] as string) ?? null;
     const dt = elapsedDays(lastReviewed, offsetDays);
-    if (!isFinite(dt)) { if (isNewCardReady(file, offsetDays)) count++; return; }
+    if (!isFinite(dt)) { if (isNewCardReady(file, offsetDays)) fresh++; return; }
 
     const nextDue = fm?.["next-due"] as string | undefined;
     if (nextDue) {
@@ -571,7 +568,7 @@ export function countDueFromCache(app: App, cardsFolder: string, offsetDays = 0,
     const interval = optimalInterval(S, desiredRetention);
     if (dt >= interval) count++;
   });
-  return count;
+  return count + Math.min(fresh, newCardsRemaining(app, cardsFolder, newCardsPerDay, offsetDays));
 }
 
 /** Fallback when no review-log entries carry timing data yet. */

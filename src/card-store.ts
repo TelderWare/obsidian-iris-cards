@@ -117,15 +117,14 @@ export class CardStore {
 
   /**
    * Create a new card file with body text and metadata from a source note.
-   * `group` stamps fact-group membership: a human-readable name, the card's
-   * position, and whether it starts out waiting (not reviewable until the
-   * user starts it — see getWaitingGroups).
+   * `group` stamps fact-group membership: a human-readable name and the
+   * card's position.
    */
   async createCard(
     cardsFolder: string,
     body: string,
     source?: { file: TFile; contentFile?: TFile; module?: string; date?: string },
-    group?: { name: string; order: number; waiting: boolean },
+    group?: { name: string; order: number },
   ): Promise<TFile> {
     await this.ensureFolderExists(cardsFolder);
     const uid = String(Date.now());
@@ -152,7 +151,6 @@ export class CardStore {
       if (group) {
         fm["group"] = group.name;
         fm["group-order"] = group.order;
-        if (group.waiting) fm["waiting"] = true;
       }
     });
 

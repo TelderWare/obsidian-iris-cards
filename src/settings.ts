@@ -29,6 +29,9 @@ export interface IrisCardsSettings {
   flashFeedback: boolean;
   badgePosition: BadgePosition;
   desiredRetention: number;
+  // Cap on never-reviewed cards introduced per day (Anki's "new cards/day").
+  // Reviews of already-started cards are never limited.
+  newCardsPerDay: number;
   // Audio review
   elevenLabsApiKey: string;
   elevenLabsVoiceId: string;
@@ -72,6 +75,7 @@ export const DEFAULT_SETTINGS: IrisCardsSettings = {
   flashFeedback: true,
   badgePosition: "bottom-left",
   desiredRetention: 0.9,
+  newCardsPerDay: 20,
   elevenLabsApiKey: "",
   elevenLabsVoiceId: "",
   elevenLabsModel: "eleven_flash_v2_5",
@@ -169,6 +173,18 @@ export class IrisCardsSettingTab extends PluginSettingTab {
 
     new Setting(containerEl).setName("Desired retention").setDesc("Target probability of remembering a card when it comes due (0.70–0.97). Higher = more frequent reviews.").addSlider(sl =>
       sl.setLimits(0.70, 0.97, 0.01).setValue(s.desiredRetention).setDynamicTooltip().onChange(async (v) => { s.desiredRetention = v; await save(); this.plugin.updateBadge(); }));
+
+    new Setting(containerEl).setName("New cards per day").setDesc("Most never-reviewed cards to introduce each day. Reviews of cards you've started aren't limited, and practice mode ignores this. 0 pauses new cards.").addText(t => {
+      t.inputEl.type = "number";
+      t.inputEl.min = "0";
+      t.setPlaceholder("20").setValue(String(s.newCardsPerDay)).onChange(async (v) => {
+        const n = Math.floor(Number(v));
+        if (v.trim() === "" || !isFinite(n) || n < 0) return;
+        s.newCardsPerDay = n;
+        await save();
+        this.plugin.updateBadge();
+      });
+    });
 
     this.renderFSRSStatus(containerEl);
 

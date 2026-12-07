@@ -380,6 +380,8 @@ export default class IrisCardsPlugin extends Plugin {
     const known = Object.fromEntries(Object.entries(data).filter(([k]) => k in DEFAULT_SETTINGS));
     this.settings = Object.assign({}, DEFAULT_SETTINGS, known);
     this.settings.desiredRetention = Math.max(0.70, Math.min(0.97, this.settings.desiredRetention));
+    const npd = Math.floor(Number(this.settings.newCardsPerDay));
+    this.settings.newCardsPerDay = isFinite(npd) && npd >= 0 ? npd : DEFAULT_SETTINGS.newCardsPerDay;
     if (!MARKING_MODELS.includes(this.settings.claudeModel)) this.settings.claudeModel = DEFAULT_SETTINGS.claudeModel;
     if (this.settings.anthropicApiKey) {
       this.settings.anthropicApiKey = decryptSecret(this.settings.anthropicApiKey);
@@ -425,7 +427,7 @@ export default class IrisCardsPlugin extends Plugin {
     // us skip the folder scan. Without a hint we recompute from the metadata cache.
     const mf = activeModuleFilter(this.app, this.settings.cardsFolder, this.settings.reviewModuleFilter);
     const count = knownCount
-      ?? countDueFromCache(this.app, this.settings.cardsFolder, 0, this.settings.desiredRetention, mf);
+      ?? countDueFromCache(this.app, this.settings.cardsFolder, 0, this.settings.desiredRetention, mf, this.settings.newCardsPerDay);
     syncFlashcardTask(this.app, count, estimateDueMinutes(this.app, this.settings.cardsFolder, count, mf));
     if (!this.ribbonIconEl) return;
     if (pos !== "off" && count > 0) {
