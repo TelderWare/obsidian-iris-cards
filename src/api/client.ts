@@ -12,10 +12,6 @@ export function hasRelay(): boolean { return !!(_app as any)?.irisRelay; }
  */
 export function getRelay(): any | undefined { return (_app as any)?.irisRelay; }
 
-/** Relay priority for the current batch (0-10, lower = first). Default 5. */
-let _relayPriority: number | undefined;
-export function setRelayPriority(p: number | undefined): void { _relayPriority = p; }
-
 // ─── Shared API Helpers ─────────────────────────────────────────
 
 const API_URL = "https://api.anthropic.com/v1/messages";
@@ -35,7 +31,7 @@ function apiHeaders(apiKey: string) {
 async function apiRequest(apiKey: string, body: object, relayPriority?: number): Promise<Record<string, unknown>> {
   // Route through Iris Relay when available
   const relay = (_app as any)?.irisRelay;
-  if (relay) return relay.request(body, { priority: relayPriority ?? _relayPriority, callerId: "iris-cards:generate" });
+  if (relay) return relay.request(body, { priority: relayPriority, callerId: "iris-cards:generate" });
 
   let lastError: Error | null = null;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {

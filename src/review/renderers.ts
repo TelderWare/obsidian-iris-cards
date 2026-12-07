@@ -886,7 +886,6 @@ function addAppealButton(
           const newS = updateStability(preStability, preDifficulty, true);
           fm["stability"] = newS;
           fm["difficulty"] = updateDifficulty(preDifficulty, true);
-          delete fm["box"];
           // The wrong verdict wrote a next-due from the lapsed stability —
           // reschedule from the corrected one, as recordReview would have.
           fm["next-due"] = computeNextDue(

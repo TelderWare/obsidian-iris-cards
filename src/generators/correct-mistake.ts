@@ -1,8 +1,3 @@
-export interface CorrectMistakeResult {
-  incorrect: string;
-  corrected: string;
-}
-
 // ─── Number-range distractor decoding ───────────────────────────────────────
 
 /**
