@@ -363,9 +363,6 @@ export function forEachCard(app: App, cardsFolder: string, fn: (file: TFile, fm:
     if (isConflictedCopy(child)) continue;
     const cache = app.metadataCache.getFileCache(child);
     if (!cache) continue;
-    // ai-selected cards are excluded everywhere — no filter setting reveals
-    // them. They live in the vault but are inert as far as review/listing.
-    if (cache.frontmatter?.["ai-selected"]) continue;
     // Leftover files from the retired tables feature aren't cards — never
     // parse one as a card.
     const kind = cache.frontmatter?.["kind"];

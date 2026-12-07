@@ -21,6 +21,18 @@ function normalizeTagList(raw: unknown): string[] {
   )].sort();
 }
 
+/** Frontmatter keys older versions wrote that nothing reads (see cleanOldCardData). */
+const OLD_KEYS = ["box", "Record", "Difficulty"];
+
+/** Whether `aliases` is what the old synonym generator wrote: the fact reads
+ * "X is also known as Y", and every alias appears in it. */
+function isGeneratedAliases(aliases: unknown, body: string): boolean {
+  const list = Array.isArray(aliases) ? aliases : typeof aliases === "string" ? [aliases] : [];
+  const text = body.toLowerCase();
+  return list.length > 0 && text.includes(" is also known as ")
+    && list.every(a => typeof a === "string" && a.trim() !== "" && text.includes(a.trim().toLowerCase()));
+}
+
 export class CardStore {
   constructor(private app: App) {}
 
@@ -113,7 +125,7 @@ export class CardStore {
   async createCard(
     cardsFolder: string,
     body: string,
-    source?: { file: TFile; contentFile?: TFile; module?: string; date?: string; aiSelected?: boolean },
+    source?: { file: TFile; contentFile?: TFile; module?: string; date?: string },
     group?: { name: string; order: number; waiting: boolean },
   ): Promise<TFile> {
     await this.ensureFolderExists(cardsFolder);
@@ -135,7 +147,6 @@ export class CardStore {
       }
       if (source?.module != null) fm["module"] = source.module;
       if (source?.date != null) fm["date"] = source.date;
-      if (source?.aiSelected) fm["ai-selected"] = true;
       if (source?.contentFile && source.contentFile.path !== source.file.path) {
         fm["content-note"] = `[[${source.contentFile.basename}]]`;
       }
@@ -165,18 +176,35 @@ export class CardStore {
   }
 
   /**
-   * Delete the old "Eligible: …" line from every card file that still has
-   * one. Nothing reads it any more. Returns the number of files changed.
+   * Clear data older versions wrote into card files that nothing reads any
+   * more. Runs on every startup, so anything an older copy of the plugin
+   * writes on another device is cleared too. Only the leftovers are touched:
+   *
+   *   - the "Eligible: …" line at the top of the card block;
+   *   - `box`, from the removed Leitner scheduler;
+   *   - `Record` and `Difficulty` with capitals: per-card review fields that
+   *     leaked into the frontmatter (the real keys are lowercase);
+   *   - `aliases` written by the old synonym generator, recognised by the
+   *     fact reading "X is also known as Y" and every alias appearing in it,
+   *     so aliases the learner added themselves stay.
+   *
+   * Returns the number of files changed.
    */
-  async removeEligibleLines(cardsFolder: string): Promise<number> {
+  async cleanOldCardData(cardsFolder: string): Promise<number> {
     const prefix = (cardsFolder.trim() || "Iris Cards") + "/";
     let changed = 0;
     for (const file of this.app.vault.getMarkdownFiles()) {
       if (!file.path.startsWith(prefix)) continue;
-      if (!(await this.app.vault.cachedRead(file)).includes("\n---\nEligible: ")) continue;
-      // `process` edits the file as it is at write time, so a change landing
-      // in between (Sync, a review) isn't overwritten.
-      await this.app.vault.process(file, removeEligibleLine);
+      const content = await this.app.vault.cachedRead(file);
+      const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
+      const keys = OLD_KEYS.filter(k => fm && k in fm);
+      if (fm && "aliases" in fm && isGeneratedAliases(fm["aliases"], parseQABlock(content).body)) keys.push("aliases");
+      const hasEligible = content.includes("\n---\nEligible: ");
+      if (!hasEligible && keys.length === 0) continue;
+      // `process` and `processFrontMatter` edit the file as it is at write
+      // time, so a change landing in between (Sync, a review) isn't lost.
+      if (hasEligible) await this.app.vault.process(file, removeEligibleLine);
+      if (keys.length) await this.app.fileManager.processFrontMatter(file, (f) => { for (const k of keys) delete f[k]; });
       changed++;
     }
     return changed;
