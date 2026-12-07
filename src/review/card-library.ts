@@ -74,7 +74,6 @@ function libraryBase(cardsFolder: string): string {
     `    - ${q(`file.inFolder(${JSON.stringify(cardsFolder)})`)}`,
     `    - ${q(`file.ext == "md"`)}`,
     `    - ${q(`!file.name.contains("Conflicted copy")`)}`,
-    `    - ${q(`note["ai-selected"] != true`)}`,
     "properties:",
     "  note.parent-note:",
     "    displayName: Note",
