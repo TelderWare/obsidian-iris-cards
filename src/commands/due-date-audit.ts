@@ -1,7 +1,7 @@
 import { Notice, TFile, TFolder } from "obsidian";
 import type IrisCardsPlugin from "../main";
 import {
-  forEachCard, computeNextDue, getStability, getLeitnerBox, leitnerDueIso,
+  forEachCard, computeNextDue, getStability,
   getParentNoteName, isConflictedCopy,
 } from "../scheduler";
 
@@ -23,7 +23,7 @@ import {
  *     the write was lost or the file was hand-edited into an impossible state.
  *
  * Both are repaired by recomputing the due date from the card's current
- * stability (or Leitner box), exactly as a review would have.
+ * stability, exactly as a review would have.
  */
 
 export type DueDateProblemKind = "malformed" | "before-last-review";
@@ -78,13 +78,11 @@ export async function repairDueDates(plugin: IrisCardsPlugin, problems: DueDateP
   for (const p of problems) {
     try {
       await plugin.app.fileManager.processFrontMatter(p.file, (fm) => {
-        fm["next-due"] = plugin.settings.scheduler === "leitner"
-          ? leitnerDueIso(getLeitnerBox(fm))
-          : computeNextDue(
-              plugin.app, cardsFolder, getStability(fm),
-              plugin.settings.desiredRetention, p.file.path,
-              getParentNoteName(fm),
-            );
+        fm["next-due"] = computeNextDue(
+          plugin.app, cardsFolder, getStability(fm),
+          plugin.settings.desiredRetention, p.file.path,
+          getParentNoteName(fm),
+        );
       });
       plugin.qaCache.delete(p.file.path);
       fixed++;

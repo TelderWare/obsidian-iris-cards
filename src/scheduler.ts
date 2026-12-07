@@ -78,48 +78,6 @@ export function optimalInterval(stability: number, desiredRetention: number): nu
   return (stability / FACTOR) * (Math.pow(desiredRetention, 1 / DECAY) - 1);
 }
 
-// ─── Leitner boxes ──────────────────────────────────────────────────────
-// Standard Leitner system: cards live in numbered boxes with fixed review
-// intervals. A correct answer moves the card up one box; an incorrect answer
-// sends it back to box 1. Runs alongside FSRS state (stability/difficulty keep
-// updating), so switching algorithms either way loses nothing.
-
-export const LEITNER_INTERVALS = [1, 2, 4, 8, 16]; // days per box, boxes 1..5
-export const LEITNER_MAX_BOX = LEITNER_INTERVALS.length;
-
-export function leitnerNextBox(prevBox: number, correct: boolean): number {
-  if (!correct) return 1;
-  return Math.min(Math.max(1, Math.round(prevBox)) + 1, LEITNER_MAX_BOX);
-}
-
-/**
- * Current box of a card. Cards that predate Leitner (no `box` field) derive a
- * starting box from their FSRS stability — the largest box whose interval fits
- * within the card's current optimal interval — so switching algorithms doesn't
- * reset progress.
- */
-export function getLeitnerBox(fm: Record<string, unknown> | undefined, desiredRetention = 0.9): number {
-  const raw = fm?.["box"];
-  if (typeof raw === "number" && isFinite(raw)) {
-    return Math.min(Math.max(1, Math.round(raw)), LEITNER_MAX_BOX);
-  }
-  const interval = optimalInterval(getStability(fm), desiredRetention);
-  let box = 1;
-  for (let i = 1; i < LEITNER_INTERVALS.length; i++) {
-    if (LEITNER_INTERVALS[i] <= interval) box = i + 1;
-  }
-  return box;
-}
-
-/** Next-due ISO timestamp for a card in `box` (UTC-midnight of the target day,
- * same convention as computeNextDue). */
-export function leitnerDueIso(box: number): string {
-  const days = LEITNER_INTERVALS[Math.min(Math.max(1, Math.round(box)), LEITNER_MAX_BOX) - 1];
-  const due = new Date(Date.now() + days * MS_PER_DAY);
-  due.setUTCHours(0, 0, 0, 0);
-  return due.toISOString();
-}
-
 // ─── Fact groups ────────────────────────────────────────────────────────
 // Cards can carry `group: <human-readable name>`, `group-order: <n>`, and
 // `waiting: true` frontmatter (stamped by bulk capture, freely hand-editable).

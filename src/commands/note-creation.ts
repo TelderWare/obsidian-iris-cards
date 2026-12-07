@@ -5,11 +5,10 @@ import { ImageOcclusionEditor } from "../widgets/image-occlusion-editor";
 import { ImageSuggestModal, IMAGE_EXTS } from "../widgets/image-suggest";
 import { encodeImageOcclusion, extractImagePath, type OcclusionRegion } from "../types/image-occlusion";
 import { buildQABlock, parseQABlock } from "../types/qa-block";
-import { buildCardAuthorForm, CardEditModal, type AuthoredCard } from "../review/card-author";
+import { buildCardAuthorForm, type AuthoredCard } from "../review/card-author";
 import { getGroupOrders, getParentNoteName } from "../scheduler";
 import { inferColumnRoles, parseMarkdownTable } from "./table-cards";
-import { previewCapture, type CaptureSource, type PlannedCard } from "./capture-preview";
-import type { QAVariant } from "../types/exercises";
+import { previewCapture, type PlannedCard } from "./capture-preview";
 import { aiEnabled } from "../ai";
 import { writeCardsFor } from "../agent/run";
 import { saveAgentCards, contextLineOf, AI_CARDS_KEY } from "../agent/save-cards";
@@ -27,7 +26,6 @@ function notifyCards(
   plugin: IrisCardsPlugin,
   message: string,
   cards: { file: TFile; text: string }[],
-  action?: { label: string; onClick: () => void },
 ): void {
   const notice = new Notice(message, 8000);
   for (const card of cards.slice(0, NOTICE_MAX_LINKS)) {
@@ -47,37 +45,6 @@ function notifyCards(
   if (cards.length > NOTICE_MAX_LINKS) {
     notice.messageEl.createDiv({ cls: "iris-notice-more", text: `and ${cards.length - NOTICE_MAX_LINKS} more` });
   }
-  if (action) {
-    const btn = notice.messageEl.createEl("button", { cls: "iris-notice-action", text: action.label });
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      notice.hide();
-      action.onClick();
-    });
-  }
-}
-
-/**
- * Reopen a just-saved card's variant in the authoring form, so a typo in a
- * quick capture is fixed in the form rather than in the card's encoded lines.
- */
-function editSavedCard(plugin: IrisCardsPlugin, file: TFile, variant: QAVariant): void {
-  new CardEditModal(plugin.app, plugin, variant, async (authored) => {
-    await plugin.cardStore.updateVariants(file, (vs, eligible) => {
-      const idx = vs.findIndex(v => v.question === variant.question && v.exerciseType === variant.exerciseType);
-      const content = {
-        exerciseType: authored.variant.exerciseType,
-        question: authored.variant.question,
-        answer: authored.variant.answer,
-      };
-      if (idx === -1) vs.push(authored.variant);
-      else vs[idx] = { ...vs[idx], ...content };
-      // Still hand-authored: Eligible follows the type, so pregeneration keeps
-      // treating the card as fully covered.
-      eligible.splice(0, eligible.length, authored.variant.exerciseType);
-    });
-    plugin.qaCache.delete(file.path);
-  }).open();
 }
 
 function buildContextLine(plugin: IrisCardsPlugin, sourceFile: TFile, editor: Editor): string {
@@ -104,31 +71,6 @@ function buildContextLine(plugin: IrisCardsPlugin, sourceFile: TFile, editor: Ed
   }
 
   return `(Context: ${parts.join(", ")})`;
-}
-
-// Detect multiple structured fact lines — each non-empty line must match the same separator.
-// Checked in specificity order so "::" doesn't fall through to ":".
-function parseBulkFacts(text: string): string[] | null {
-  const lines = text.split("\n").map(l => l.trim()).filter(l => l.length > 0);
-  if (lines.length < 2) return null;
-  const patterns = [
-    /^[^:]+::\s*.+$/,  // term :: definition
-    /^[^\t]+\t.+$/,    // term<tab>definition
-    /^[^:]+:\s*.+$/,   // term: definition
-  ];
-  if (patterns.some(p => lines.every(l => p.test(l)))) return lines;
-  return null;
-}
-
-// Detect a hand-authored "Q: ... A: ..." selection. Tolerant of multi-line Q
-// (e.g. MC option lists), leading whitespace, and `Q :` spacing.
-function parseQAShortcut(text: string): { question: string; answer: string } | null {
-  const m = text.match(/^\s*Q\s*:\s*([\s\S]*?)\n\s*A\s*:\s*([\s\S]+?)\s*$/);
-  if (!m) return null;
-  const question = m[1].trim();
-  const answer = m[2].trim();
-  if (!question || !answer) return null;
-  return { question, answer };
 }
 
 /** What makes two captures the same fact: their text, ignoring the context
@@ -256,47 +198,14 @@ async function captureSelection(
     return;
   }
 
-  // Fast path: selection is already a Q:/A: pair — store it verbatim, no LLM.
-  // Eligible: Q&A is set so pregeneration sees the single Q&A variant as full
-  // coverage and won't re-classify or generate alternates.
-  const shortcut = parseQAShortcut(selection);
-  if (shortcut) {
-    const newFile = await plugin.cardStore.createCard(cardsFolder, cardBody, source);
-    const variant = {
-      exerciseType: "Q&A" as const,
-      question: shortcut.question,
-      answer: shortcut.answer,
-      acceptedAnswers: [],
-      knownIncorrect: [],
-      lastReviewed: null,
-      suspended: false,
-      recordMs: null,
-      difficulty: null,
-    };
-    await plugin.app.vault.process(newFile, (content) => content + buildQABlock([variant], ["Q&A"]));
-    plugin.qaCache.delete(newFile.path);
-
-    const ref = plugin.app.metadataCache.on("resolved", () => {
-      plugin.app.metadataCache.offref(ref);
-      plugin.updateBadge();
-    });
-    notifyCards(plugin, "Card saved.", [{ file: newFile, text: shortcut.question }],
-      { label: "Edit", onClick: () => editSavedCard(plugin, newFile, variant) });
-    return;
-  }
-
-  // A Markdown table, or several "term: definition" lines, would make many
-  // cards from one guess about the selection's shape — so they're shown first.
-  // The preview lists every card (each can be dropped), lets a table's column
-  // roles be changed, takes the group name, and can fall back to keeping the
-  // selection as one card. A table is checked first: its `|:---|` separator
-  // row would pass for a "term: definition" line.
+  // A Markdown table would make many cards from one guess about its columns,
+  // so they're shown first. The preview lists every card (each can be
+  // dropped), lets the column roles be changed, takes the group name, and can
+  // fall back to keeping the selection as one card.
   const table = parseMarkdownTable(rawSelection);
-  const lines = table ? null : parseBulkFacts(selection);
-  if (table || lines) {
-    const kind: CaptureSource["kind"] = table ? "table" : "list";
+  if (table) {
     const result = await previewCapture(plugin.app, {
-      source: table ? { kind: "table", table, roles: inferColumnRoles(table) } : { kind: "list", facts: lines! },
+      source: { kind: "table", table, roles: inferColumnRoles(table) },
       lookup: (text) => {
         const key = factKey(text);
         return { key, existing: captured.get(key) };
@@ -305,7 +214,7 @@ async function captureSelection(
     });
     if (!result) return;
     if (result.mode === "cards") {
-      await saveCards(plugin, kind, result.cards, result.group, contextLine, cardsFolder, source);
+      await saveCards(plugin, result.cards, result.group, contextLine, cardsFolder, source);
       return;
     }
     // "Save as one card instead" → the plain path below.
@@ -392,59 +301,38 @@ async function captureWithAgent(
 }
 
 /**
- * Write the cards the capture preview kept.
- *
- * In a group, list facts start one at a time so confusable ones aren't learned
- * together: a new group's first fact is reviewable now and the rest wait;
- * joining an existing group queues them all behind its current members. A
- * table's cards never wait — a table makes several cards per row, and starting
- * them one at a time would leave just the first reviewable.
- *
- * Cards with a finished variant (table cards) have Eligible locked to their
- * own type, so pregeneration sees them as fully covered and never spends the
- * API on them. Plain facts get their variants generated once reviewable.
+ * Write the table cards the capture preview kept. Each has a finished variant
+ * with Eligible locked to its own type, so pregeneration sees it as fully
+ * covered. In a group, they're all reviewable at once: a table makes several
+ * cards per row, and starting them one at a time would leave just the first.
  */
 async function saveCards(
   plugin: IrisCardsPlugin,
-  kind: CaptureSource["kind"],
   cards: PlannedCard[],
   groupName: string | null,
   contextLine: string,
   cardsFolder: string,
   source: { file: TFile; module?: string; date?: string } | undefined,
 ): Promise<void> {
-  const apiKey = plugin.settings.anthropicApiKey;
-  const canGenerate = aiEnabled(plugin);
   let order = groupName ? (getGroupOrders(plugin.app, cardsFolder).get(groupName) ?? 0) : 0;
-  let waiting = 0;
   const saved: { file: TFile; text: string }[] = [];
   for (const card of cards) {
     order++;
     const body = contextLine ? `${contextLine}
 
 ${card.factText}` : card.factText;
-    const group = groupName ? { name: groupName, order, waiting: kind === "list" && order > 1 } : undefined;
-    if (group?.waiting) waiting++;
+    const group = groupName ? { name: groupName, order, waiting: false } : undefined;
     const file = await plugin.cardStore.createCard(cardsFolder, body, source, group);
     if (card.variant) {
       await plugin.app.vault.process(file, (content) => content + buildQABlock([card.variant!], card.eligible ?? [card.variant!.exerciseType]));
       plugin.qaCache.delete(file.path);
-    } else if (!group?.waiting && canGenerate) {
-      // Waiting facts get their variants when they're started (pregenerateAll
-      // covers newly due cards) — no API spend up front.
-      plugin.pregen.pregenerateQA(file, apiKey);
     }
     saved.push({ file, text: card.factText });
   }
 
   refreshBadgeWhenIndexed(plugin);
   const count = `${cards.length} card${cards.length === 1 ? "" : "s"}`;
-  const message = !groupName
-    ? `${count} saved.`
-    : waiting > 0
-      ? `${count} saved to "${groupName}". ${waiting} wait${waiting === 1 ? "s" : ""} to be started one at a time.`
-      : `${count} saved to "${groupName}".`;
-  notifyCards(plugin, message, saved);
+  notifyCards(plugin, groupName ? `${count} saved to "${groupName}".` : `${count} saved.`, saved);
 }
 
 /** Update the ribbon badge once the new cards' metadata is indexed. */

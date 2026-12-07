@@ -210,7 +210,7 @@ export class AudioReviewView extends ItemView {
       await this.plugin.cardStore.recordReview(
         file, correct, v.question, userAnswer, undefined, undefined,
         undefined, this.plugin.settings.cardsFolder,
-        this.plugin.settings.desiredRetention, this.plugin.settings.scheduler,
+        this.plugin.settings.desiredRetention,
       );
       this.plugin.qaCache.delete(file.path);
       const done = this.dueCards.shift();

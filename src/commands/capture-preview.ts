@@ -9,10 +9,10 @@ import type { AgentCard, AgentResult } from "../agent/card-agent";
  * selection was read as and lists every card it would make; each can be left
  * out. Three sources:
  *
- *   - list / table: cards made locally from a selection's shape. Cards already
- *     made from this note show greyed; a table's column roles can be changed,
- *     with the list following along; a group name can be given; and "Save as
- *     one card" undoes the guess and keeps the selection as a single fact.
+ *   - table: cards made locally from a Markdown table. Cards already made
+ *     from this note show greyed; the column roles can be changed, with the
+ *     list following along; a group name can be given; and "Save as one card"
+ *     undoes the guess and keeps the selection as a single fact.
  *   - agent: the card writer's cards for one fact, each with the line saying
  *     what it tests. "Try again with a note…" reruns the writer with the note;
  *     "Save fact only" keeps the fact with no cards, to write by hand later.
@@ -30,7 +30,6 @@ export interface PlannedCard {
 }
 
 export type CaptureSource =
-  | { kind: "list"; facts: string[] }
   | { kind: "table"; table: ParsedTable; roles: ColumnRole[] }
   | {
       kind: "agent";
@@ -109,10 +108,6 @@ class CapturePreviewModal extends Modal {
         text: `${r} row${r === 1 ? "" : "s"}, ${src.table.headers.length} columns. Each row gets one Multi-sided card from the columns that name it, and a question for each column that's asked about.`,
       });
       this.buildRoles(contentEl, src.table);
-    } else if (src.kind === "list") {
-      const n = src.facts.length;
-      this.setTitle("Cards from a list");
-      contentEl.createEl("p", { cls: "iris-capture-desc", text: `${n} line${n === 1 ? "" : "s"}, read as one fact each.` });
     } else {
       this.setTitle("New cards");
       const fact = src.fact.split("\n").filter(l => l.trim() && !/^\s*\(Context:/i.test(l)).join(" ");
@@ -253,21 +248,11 @@ class CapturePreviewModal extends Modal {
   private renderGroupDesc(): void {
     if (!this.groupDescEl) return;
     const joining = this.groupName && this.opts.existingGroups.includes(this.groupName);
-    let text: string;
-    if (this.opts.source.kind === "list") {
-      text = !this.groupName
-        ? "Grouped facts start one at a time, so similar ones aren't learned together. Leave empty to start them all now."
-        : joining
-          ? `Joins "${this.groupName}": these wait behind its current facts, and you start each when you're ready.`
-          : "The first fact starts now; you start each of the rest when you're ready.";
-    } else {
-      text = !this.groupName
-        ? "A group keeps these together under one name in the card library. All of them start straight away."
-        : joining
-          ? `Joins "${this.groupName}". All of these start straight away.`
-          : "All of these start straight away.";
-    }
-    this.groupDescEl.setText(text);
+    this.groupDescEl.setText(!this.groupName
+      ? "A group keeps these together under one name in the card library. All of them start straight away."
+      : joining
+        ? `Joins "${this.groupName}". All of these start straight away.`
+        : "All of these start straight away.");
   }
 
   private currentAgentCards(): AgentCard[] {
@@ -290,9 +275,7 @@ class CapturePreviewModal extends Modal {
       this.renderList();
       return;
     }
-    const planned: PlannedCard[] = src.kind === "table"
-      ? buildTableCards(src.table, this.roles)
-      : src.facts.map(f => ({ factText: f }));
+    const planned: PlannedCard[] = buildTableCards(src.table, this.roles);
     const seen = new Set<string>();
     for (const card of planned) {
       const { key, existing } = this.opts.lookup(card.factText);

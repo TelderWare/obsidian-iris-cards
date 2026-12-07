@@ -108,15 +108,14 @@ export async function markAnswer(
 const APPEAL_PROMPT =
   "You are a flashcard reviewer. The user was asked a question and gave an answer. Judge whether the user's answer is factually correct for the question asked. Be lenient with phrasing, synonyms, and partial answers — if the user clearly knows the material, mark it correct.";
 
-const APPEAL_MODEL = "claude-opus-4-6";
-
 export async function appealAnswer(
   question: string,
   userAnswer: string,
   apiKey: string,
+  model: string,
 ): Promise<boolean> {
   const r = await callClaudeTool<{ correct: boolean }>(
-    apiKey, APPEAL_MODEL, APPEAL_PROMPT,
+    apiKey, model, APPEAL_PROMPT,
     `Question: ${question}\nUser's answer: ${userAnswer}`,
     JUDGE_TOOL, 100,
   );

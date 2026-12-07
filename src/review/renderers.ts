@@ -20,17 +20,16 @@ import { llmMarkingEnabled } from "../ai";
 import { editableTypeId, CardEditModal } from "./card-author";
 import { AGENT_MARK } from "../agent/save-cards";
 import { recordFeedback } from "../agent/style";
-import { updateStability, getStability, getDifficulty, updateDifficulty, GRADE_AGAIN, GRADE_HARD, GRADE_GOOD, GRADE_EASY, getLeitnerBox, leitnerNextBox, leitnerDueIso, computeNextDue, getParentNoteName } from "../scheduler";
+import { updateStability, getStability, getDifficulty, updateDifficulty, GRADE_AGAIN, GRADE_HARD, GRADE_GOOD, GRADE_EASY, computeNextDue, getParentNoteName } from "../scheduler";
 import { type ReviewView } from "./review-view";
 import { normalizeAnswer } from "../utils/text";
 import { getOrInit, tfShowTrue, clozeIndex } from "./render-state";
 
 /**
  * Minimal surface the per-type renderers need. `ReviewView` satisfies this
- * structurally; the homepage widget implements it via a lightweight Component
- * subclass so it can reuse the same renderers (MarkdownRenderer, MC/TF buttons,
- * drag-to-order list, typed input + LLM marking, …) without dragging in the
- * full view's layout/queue state.
+ * structurally; the interface keeps the renderers (MarkdownRenderer, MC/TF
+ * buttons, drag-to-order list, typed input + LLM marking, …) apart from the
+ * view's layout and queue state.
  */
 export type RenderContext = Component & {
   readonly app: App;
@@ -68,8 +67,7 @@ class PeekModal extends Modal {
 }
 
 /**
- * Parse-block cache shared between the full review view and the homepage
- * widget's advance prefetch. Keyed on `(path, mtime)`
+ * Parse-block cache for the review view and its advance prefetch. Keyed on `(path, mtime)`
  * so modifying the file transparently invalidates its entry on next access.
  * LRU-ish — oldest entry evicted when we cross PARSED_CACHE_MAX.
  */
@@ -857,7 +855,6 @@ function addAppealButton(
   const preFm = view.app.metadataCache.getFileCache(cardFile)?.frontmatter;
   const preStability = getStability(preFm);
   const preDifficulty = getDifficulty(preFm);
-  const preBox = getLeitnerBox(preFm, view.plugin.settings.desiredRetention);
 
   // A quiet text button beside Continue (the row resolve() just built), not a
   // corner icon: it belongs with the verdict it disputes. Joining the existing
@@ -880,6 +877,7 @@ function addAppealButton(
     try {
       const overturned = await appealAnswer(
         appealQuestion ?? variant.question, userAnswer, apiKey,
+        view.plugin.settings.claudeModel,
       );
       markingEl.removeClass("iris-loading");
       if (overturned) {
@@ -888,22 +886,14 @@ function addAppealButton(
           const newS = updateStability(preStability, preDifficulty, true);
           fm["stability"] = newS;
           fm["difficulty"] = updateDifficulty(preDifficulty, true);
-          if (view.plugin.settings.scheduler === "leitner") {
-            // The wrong verdict already demoted the card to box 1 — restore
-            // the promotion the correct answer would have earned.
-            const newBox = leitnerNextBox(preBox, true);
-            fm["box"] = newBox;
-            fm["next-due"] = leitnerDueIso(newBox);
-          } else {
-            delete fm["box"];
-            // The wrong verdict wrote a next-due from the lapsed stability —
-            // reschedule from the corrected one, as recordReview would have.
-            fm["next-due"] = computeNextDue(
-              view.app, view.plugin.settings.cardsFolder, newS,
-              view.plugin.settings.desiredRetention, cardFile.path,
-              getParentNoteName(fm),
-            );
-          }
+          delete fm["box"];
+          // The wrong verdict wrote a next-due from the lapsed stability —
+          // reschedule from the corrected one, as recordReview would have.
+          fm["next-due"] = computeNextDue(
+            view.app, view.plugin.settings.cardsFolder, newS,
+            view.plugin.settings.desiredRetention, cardFile.path,
+            getParentNoteName(fm),
+          );
         });
         await view.plugin.cardStore.addAcceptedAnswer(cardFile, variant.question, userAnswer);
         // Invalidate cached variants so the next render of this card sees the

@@ -5,7 +5,7 @@ import {
   TFolder,
   WorkspaceLeaf,
 } from "obsidian";
-import { IrisCardsSettingTab, DEFAULT_SETTINGS, FSRS_MIN_SAMPLES, FSRS_AUTO_REFIT_NEW_SAMPLES } from "./settings";
+import { IrisCardsSettingTab, DEFAULT_SETTINGS, FSRS_MIN_SAMPLES, FSRS_AUTO_REFIT_NEW_SAMPLES, MARKING_MODELS } from "./settings";
 import type { IrisCardsSettings } from "./settings";
 import { ReviewView, VIEW_TYPE_REVIEW, type ReviewScope } from "./review/review-view";
 import { openCardLibrary } from "./review/card-library";
@@ -23,7 +23,6 @@ import { groupCards } from "./commands/group-cards";
 import { openStyleNote } from "./agent/style";
 import { aiEnabled, jevMarkingEnabled } from "./ai";
 import { configureJev } from "./api/jev";
-import { buildIrisCardsHomepageWidgets } from "./widgets/homepage-widget";
 import { syncFlashcardTask } from "./tasks-bridge";
 
 const HOTKEYS_PATH = ".obsidian/hotkeys.json";
@@ -57,7 +56,13 @@ export default class IrisCardsPlugin extends Plugin {
     this.addCommand({
       id: "make-flashcard",
       name: "Make flashcard",
-      editorCallback: (editor, ctx) => makeFlashcard(this, editor, ctx),
+      // From the editor it captures the selection (or, with nothing selected,
+      // opens the card form); anywhere else it opens the card form.
+      callback: () => {
+        const ed = this.app.workspace.activeEditor;
+        if (ed?.editor) void makeFlashcard(this, ed.editor, ed);
+        else createCardManually(this);
+      },
     });
 
     this.addCommand({
@@ -89,20 +94,9 @@ export default class IrisCardsPlugin extends Plugin {
       id: "review-note-cards",
       name: "Review cards from this note",
       checkCallback: (checking: boolean) => {
-        const file = this.app.workspace.getActiveFile();
-        if (!file || !this.noteHasCards(file.basename)) return false;
-        if (!checking) this.activateNoteReview(file.basename);
-        return true;
-      },
-    });
-
-    this.addCommand({
-      id: "run-through-note-cards",
-      name: "Run through every card in this note",
-      checkCallback: (checking: boolean) => {
         const note = this.activeNoteName();
         if (!note || !this.noteHasCards(note)) return false;
-        if (!checking) void this.activateNoteRunThrough(note);
+        if (!checking) void this.activateNoteReview(note);
         return true;
       },
     });
@@ -111,12 +105,6 @@ export default class IrisCardsPlugin extends Plugin {
       id: "create-image-occlusion-card",
       name: "Create image occlusion card",
       callback: () => createImageOcclusionCard(this),
-    });
-
-    this.addCommand({
-      id: "create-card-manually",
-      name: "Create card manually",
-      callback: () => createCardManually(this),
     });
 
     this.addCommand({
@@ -136,12 +124,6 @@ export default class IrisCardsPlugin extends Plugin {
       id: "open-card-style",
       name: "Open card style note",
       callback: () => void openStyleNote(this),
-    });
-
-    this.addCommand({
-      id: "optimize-fsrs-weights",
-      name: "Optimize FSRS scheduler weights",
-      callback: () => this.optimizeFSRSWeights(),
     });
 
     this.addCommand({
@@ -340,29 +322,18 @@ export default class IrisCardsPlugin extends Plugin {
     if (samples < FSRS_MIN_SAMPLES) return;
     const lastFit = this.settings.fsrsFitSamples ?? 0;
     if (samples - lastFit < FSRS_AUTO_REFIT_NEW_SAMPLES) return;
-    void this.optimizeFSRSWeights({ silent: true });
+    void this.optimizeFSRSWeights();
   }
 
-  async optimizeFSRSWeights(opts: { silent?: boolean } = {}): Promise<void> {
-    const { silent = false } = opts;
-    if (this.fsrsOptimizing) {
-      if (!silent) new Notice("FSRS optimization already in progress.");
-      return;
-    }
+  /** Fit FSRS weights to the review log in the background, quietly. */
+  private async optimizeFSRSWeights(): Promise<void> {
+    if (this.fsrsOptimizing) return;
     const cards = collectCardLogs(this.app, this.settings.cardsFolder);
     const samples = countSamples(cards);
-    if (samples < FSRS_MIN_SAMPLES) {
-      if (!silent) new Notice(`Not enough review data: ${samples}/${FSRS_MIN_SAMPLES} samples.`);
-      return;
-    }
+    if (samples < FSRS_MIN_SAMPLES) return;
     this.fsrsOptimizing = true;
-    const notice = silent ? null : new Notice(`Fitting FSRS weights on ${samples} samples…`, 0);
     try {
-      const result = await optimizeFSRS(cards, {
-        onProgress: silent ? undefined : (gen, bestF) => {
-          notice?.setMessage(`Fitting FSRS weights — gen ${gen}, loss ${bestF.toFixed(5)}`);
-        },
-      });
+      const result = await optimizeFSRS(cards);
       this.settings.fsrsWeights = result.weights;
       this.settings.fsrsFitLoss = result.loss;
       this.settings.fsrsFitBaselineLoss = result.baselineLoss;
@@ -371,14 +342,8 @@ export default class IrisCardsPlugin extends Plugin {
       await this.saveSettings();
       setFSRSWeights(result.weights);
       this.updateBadge();
-      notice?.hide();
-      if (!silent) {
-        new Notice(`FSRS fit complete — loss ${result.loss.toFixed(5)} vs baseline ${result.baselineLoss.toFixed(5)}.`, 8000);
-      }
     } catch (e) {
       console.error("[iris-cards] FSRS optimize failed", e);
-      notice?.hide();
-      if (!silent) new Notice("FSRS optimization failed — see console.");
     } finally {
       this.fsrsOptimizing = false;
     }
@@ -393,6 +358,9 @@ export default class IrisCardsPlugin extends Plugin {
     const data = await this.loadData();
     this.settings = Object.assign({}, DEFAULT_SETTINGS, data);
     this.settings.desiredRetention = Math.max(0.70, Math.min(0.97, this.settings.desiredRetention));
+    if (!MARKING_MODELS.includes(this.settings.claudeModel)) this.settings.claudeModel = DEFAULT_SETTINGS.claudeModel;
+    // Left over from the removed Leitner scheduler.
+    delete (this.settings as unknown as Record<string, unknown>)["scheduler"];
     if (this.settings.anthropicApiKey) {
       this.settings.anthropicApiKey = decryptSecret(this.settings.anthropicApiKey);
     }
@@ -433,9 +401,8 @@ export default class IrisCardsPlugin extends Plugin {
 
   updateBadge(knownCount?: number): void {
     const pos = this.settings.badgePosition;
-    // Callers that just updated the queue (e.g. the homepage widget after
-    // recordReview) pass their in-memory count and let us skip the folder
-    // scan. Without a hint we fall back to recomputing from the metadata cache.
+    // Callers that just updated the queue pass their in-memory count and let
+    // us skip the folder scan. Without a hint we recompute from the metadata cache.
     const mf = activeModuleFilter(this.app, this.settings.cardsFolder, this.settings.reviewModuleFilter);
     const count = knownCount
       ?? countDueFromCache(this.app, this.settings.cardsFolder, 0, this.settings.desiredRetention, mf);
@@ -451,10 +418,6 @@ export default class IrisCardsPlugin extends Plugin {
     } else if (this.badgeEl) {
       this.badgeEl.style.display = "none";
     }
-  }
-
-  irisHomepageWidgets() {
-    return buildIrisCardsHomepageWidgets(this);
   }
 
   async activateReviewView(): Promise<{ reused: boolean }> {
@@ -530,18 +493,15 @@ export default class IrisCardsPlugin extends Plugin {
     return file.basename;
   }
 
-  /** Review every card from a note once, due or not, then stop. */
-  async activateNoteRunThrough(noteName: string): Promise<void> {
+  /** Review every card from a note once, due or not, in the order they were
+   * written. The end screen offers to keep practising them. */
+  async activateNoteReview(noteName: string): Promise<void> {
     await this.activateReviewView();
     const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_REVIEW)[0];
     if (!leaf) return;
     const view = leaf.view as ReviewView;
     view.infiniteMode = false;
     await view.setScope({ kind: "note", value: noteName, label: noteName, runThrough: true });
-  }
-
-  async activateNoteReview(noteName: string): Promise<void> {
-    await this.activateScopedReview({ kind: "note", value: noteName, label: noteName });
   }
 
   /** Practice-review a single card (from its file menu). */

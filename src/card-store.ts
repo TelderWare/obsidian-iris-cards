@@ -2,8 +2,7 @@ import { App, type CachedMetadata, TFile, TFolder, getAllTags, normalizePath } f
 import { type QAVariant, type ExerciseType } from "./types/exercises";
 import { parseQABlock, stripQABlock, buildQABlock, dedupeVariants } from "./types/qa-block";
 import { encodeGapAlt, decodeGapAlt } from "./types/gap-alternates";
-import { isEmptyNote, getStability, getDifficulty, updateStability, updateDifficulty, getDueCards, S_INITIAL, buildLogEntry, appendReviewLog, initialStability, initialDifficulty, retrievability, daysSince, computeNextDue, getParentNoteName, getLeitnerBox, leitnerNextBox, leitnerDueIso } from "./scheduler";
-import type { SchedulerAlgorithm } from "./settings";
+import { isEmptyNote, getStability, getDifficulty, updateStability, updateDifficulty, getDueCards, S_INITIAL, buildLogEntry, appendReviewLog, initialStability, initialDifficulty, retrievability, daysSince, computeNextDue, getParentNoteName } from "./scheduler";
 import { normalizeAnswer } from "./utils/text";
 
 /** A note's tags (frontmatter + inline), normalized: no leading '#', deduped, sorted. */
@@ -207,7 +206,6 @@ export class CardStore {
     grade?: number,
     cardsFolder?: string,
     desiredRetention?: number,
-    scheduler: SchedulerAlgorithm = "fsrs",
   ): Promise<void> {
     // Read variant difficulty before updating frontmatter so the stability
     // calculation uses the reviewed variant's difficulty, not the file-level
@@ -225,9 +223,6 @@ export class CardStore {
 
     await this.app.fileManager.processFrontMatter(file, (fm) => {
       const reps = (fm["repetitions"] as number | undefined) ?? 0;
-      // Read the box before mutating stability — getLeitnerBox falls back to a
-      // stability-derived box for cards that predate the field.
-      const prevBox = getLeitnerBox(fm, desiredRetention ?? 0.9);
       let newS: number;
       let newD: number;
       if (reps === 0) {
@@ -240,19 +235,15 @@ export class CardStore {
         newS = updateStability(S, D, correct, R, grade);
         newD = updateDifficulty(getDifficulty(fm), correct, grade);
       }
-      // FSRS state always updates (even under Leitner) so switching algorithms
-      // either way loses nothing — only the due-date assignment differs.
       fm["stability"] = newS;
       fm["difficulty"] = newD;
       fm["last-reviewed"] = new Date().toISOString();
       fm["repetitions"] = reps + 1;
       appendReviewLog(fm, buildLogEntry(correct, elapsedMs, grade));
 
-      if (scheduler === "leitner") {
-        const newBox = leitnerNextBox(reps === 0 ? 1 : prevBox, correct);
-        fm["box"] = newBox;
-        fm["next-due"] = leitnerDueIso(newBox);
-      } else if (cardsFolder) {
+      // Left over from the removed Leitner scheduler.
+      delete fm["box"];
+      if (cardsFolder) {
         fm["next-due"] = computeNextDue(
           this.app, cardsFolder, newS,
           desiredRetention ?? 0.9, file.path,

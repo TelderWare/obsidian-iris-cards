@@ -723,6 +723,13 @@ export class ReviewView extends ItemView {
       card.createEl("p", { text: `The folder "${folderPath}" doesn't contain any cards.` });
     } else if (this.reviewScope?.runThrough) {
       card.createEl("p", { text: `Finished every card from ${this.reviewScope.label}.` });
+      const scope = this.reviewScope;
+      const more = card.createEl("button", { cls: "mod-cta", text: "Keep practising" });
+      more.addEventListener("click", () => {
+        // Same cards, shuffled and endless, until the learner stops.
+        this.infiniteMode = true;
+        void this.setScope({ kind: scope.kind, value: scope.value, label: scope.label });
+      });
       this.scrollToCenter(card);
       // A run-through is one pass. Polling would refill the queue with the
       // same cards and start it over.
@@ -1173,7 +1180,7 @@ export class ReviewView extends ItemView {
     // cramming gains little stability while the extra data still sharpens it.
     if (!this.peekedAnswer) {
       try {
-        await this.plugin.cardStore.recordReview(file, correct, questionShown, userAnswer, elapsedMs, gapTerm, grade, this.plugin.settings.cardsFolder, this.plugin.settings.desiredRetention, this.plugin.settings.scheduler);
+        await this.plugin.cardStore.recordReview(file, correct, questionShown, userAnswer, elapsedMs, gapTerm, grade, this.plugin.settings.cardsFolder, this.plugin.settings.desiredRetention);
         this.reviewedKeys.add(file.path);
         for (const other of this.plugin.reviewViews) {
           if (other !== this) other.handleExternalRate(file);

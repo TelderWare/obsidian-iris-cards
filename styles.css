@@ -223,8 +223,7 @@
   flex-shrink: 0;
 }
 
-/* In the review view a card is a full screen, not a boxed panel. The base
-   boxed style still applies elsewhere (homepage widget). */
+/* In the review view a card is a full screen, not a boxed panel. */
 .iris-review .iris-card {
   min-height: 100%;
   max-width: none;
@@ -1030,63 +1029,6 @@ textarea.iris-manual-card-input {
   background: transparent;
 }
 
-/* Homepage widget — reuses .iris-card and friends from the full review view. */
-.iris-widget {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  height: 100%;
-  box-sizing: border-box;
-  overflow: hidden;
-  position: relative;
-}
-
-/* Non-scrolling viewport around the card. Hosts the flash overlay so the
-   edge-glow stays fixed while the card scrolls and is clipped to the card
-   region (not the "Review" header above it). */
-.iris-widget-cardwrap {
-  flex: 1 1 auto;
-  min-height: 0;
-  position: relative;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.iris-widget .iris-card {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  margin: 0;
-  padding: 14px 12px;
-  max-width: none;
-  /* The homepage wrapper already draws the card chrome (border + background
-     + radius). Drop the inner border so we don't nest one inside the other. */
-  border: none;
-  background: transparent;
-  border-radius: 0;
-}
-
-.iris-widget .iris-question {
-  font-size: 1em;
-  max-width: none;
-}
-
-.iris-widget .iris-answer {
-  max-width: none;
-  margin-top: 12px;
-  padding-top: 8px;
-}
-
-.iris-widget button.iris-show-btn {
-  margin-top: 14px;
-}
-
-.iris-widget .iris-actions {
-  padding-top: 10px;
-}
-
-
 /* ─── Image Occlusion (review) ────────────────────────────────── */
 .iris-image-occlusion-question {
   display: block;
@@ -1851,10 +1793,6 @@ button.iris-capture-link {
 button.iris-capture-link:hover {
   background: transparent;
   text-decoration: underline;
-}
-
-button.iris-notice-action {
-  margin-top: 6px;
 }
 
 
