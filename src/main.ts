@@ -24,6 +24,7 @@ import { openStyleNote } from "./agent/style";
 import { aiEnabled, jevMarkingEnabled } from "./ai";
 import { configureJev } from "./api/jev";
 import { syncFlashcardTask } from "./tasks-bridge";
+import { hideKeysInElegance } from "./elegance";
 
 const HOTKEYS_PATH = ".obsidian/hotkeys.json";
 
@@ -142,6 +143,7 @@ export default class IrisCardsPlugin extends Plugin {
       // Due facts first, then every other fact still without cards.
       void this.pregen.pregenerateAll().then(() => this.pregen.queueFactsWithoutCards());
       void this.backfillDisplayTitlesOnce();
+      void this.hideCardKeysInElegance();
       this.maybeAutoOptimizeFSRS();
       // Clear leftovers older versions wrote into card files, including any
       // an older copy of the plugin wrote on another device.
@@ -301,6 +303,19 @@ export default class IrisCardsPlugin extends Plugin {
       this.tagSyncTimers.delete(parentName);
       void this.cardStore.syncInheritedTags(this.settings.cardsFolder, parentName);
     }, 500));
+  }
+
+  /** Ask Elegance to hide the card properties only the plugin reads. */
+  private async hideCardKeysInElegance(): Promise<void> {
+    try {
+      const offered = await hideKeysInElegance(this.app, this.settings.eleganceHiddenKeys);
+      if (offered && offered.length > 0) {
+        this.settings.eleganceHiddenKeys = [...this.settings.eleganceHiddenKeys, ...offered];
+        await this.saveSettings();
+      }
+    } catch (e) {
+      console.error("[iris-cards] adding hidden properties to Elegance failed", e);
+    }
   }
 
   private async backfillDisplayTitlesOnce(): Promise<void> {
