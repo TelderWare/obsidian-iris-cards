@@ -1,6 +1,6 @@
 import { App, type CachedMetadata, TFile, TFolder, getAllTags, normalizePath } from "obsidian";
-import { type QAVariant, type ExerciseType } from "./types/exercises";
-import { parseQABlock, stripQABlock, buildQABlock, dedupeVariants } from "./types/qa-block";
+import { type QAVariant } from "./types/exercises";
+import { parseQABlock, stripQABlock, buildQABlock, dedupeVariants, removeEligibleLine } from "./types/qa-block";
 import { encodeGapAlt, decodeGapAlt } from "./types/gap-alternates";
 import { isEmptyNote, getStability, getDifficulty, updateStability, updateDifficulty, getDueCards, S_INITIAL, buildLogEntry, appendReviewLog, initialStability, initialDifficulty, retrievability, daysSince, computeNextDue, getParentNoteName } from "./scheduler";
 import { normalizeAnswer } from "./utils/text";
@@ -69,7 +69,7 @@ export class CardStore {
    */
   async updateVariants(
     file: TFile,
-    updater: (variants: QAVariant[], eligible: ExerciseType[]) => void,
+    updater: (variants: QAVariant[]) => void,
   ): Promise<QAVariant[]> {
     let final: QAVariant[] = [];
     // `process` is a read-modify-write against the file as it is at write time.
@@ -80,9 +80,9 @@ export class CardStore {
     await this.app.vault.process(file, (content) => {
       const parsed = parseQABlock(content);
       const variants = dedupeVariants(parsed.variants);
-      updater(variants, parsed.eligibleTypes);
+      updater(variants);
       final = dedupeVariants(variants);
-      return stripQABlock(content).trimEnd() + buildQABlock(final, parsed.eligibleTypes);
+      return stripQABlock(content).trimEnd() + buildQABlock(final);
     });
     return final;
   }
@@ -162,6 +162,24 @@ export class CardStore {
       return parentFile.basename;
     }
     return parentName?.trim() || undefined;
+  }
+
+  /**
+   * Delete the old "Eligible: …" line from every card file that still has
+   * one. Nothing reads it any more. Returns the number of files changed.
+   */
+  async removeEligibleLines(cardsFolder: string): Promise<number> {
+    const prefix = (cardsFolder.trim() || "Iris Cards") + "/";
+    let changed = 0;
+    for (const file of this.app.vault.getMarkdownFiles()) {
+      if (!file.path.startsWith(prefix)) continue;
+      if (!(await this.app.vault.cachedRead(file)).includes("\n---\nEligible: ")) continue;
+      // `process` edits the file as it is at write time, so a change landing
+      // in between (Sync, a review) isn't overwritten.
+      await this.app.vault.process(file, removeEligibleLine);
+      changed++;
+    }
+    return changed;
   }
 
   /**

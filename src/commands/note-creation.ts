@@ -419,9 +419,8 @@ export async function createImageOcclusionCard(plugin: IrisCardsPlugin): Promise
 // ─── Manual card (no AI) ────────────────────────────────────────────
 
 /**
- * Write a hand-authored card straight to disk — no LLM, no pregeneration.
- * Eligible is locked to the authored type so pregen sees the card as fully
- * covered and never reaches for the API to add alternate exercise types.
+ * Write a hand-authored card straight to disk, with no LLM. It has a card,
+ * so the background writer leaves it alone.
  */
 async function createManualCard(
   plugin: IrisCardsPlugin,
@@ -444,7 +443,7 @@ async function createManualCard(
   } : undefined;
 
   const newFile = await plugin.cardStore.createCard(cardsFolder, authored.factText, source);
-  await plugin.app.vault.process(newFile, (content) => content + buildQABlock([authored.variant], [authored.variant.exerciseType]));
+  await plugin.app.vault.process(newFile, (content) => content + buildQABlock([authored.variant]));
   plugin.qaCache.delete(newFile.path);
 
   const ref = plugin.app.metadataCache.on("resolved", () => {

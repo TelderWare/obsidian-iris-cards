@@ -106,7 +106,7 @@ export class PregenManager {
       const replacement = result.kind === "cards" ? result.cards[0]?.variant : undefined;
       if (!replacement || replacement.question.trim() === target.question.trim()) return false;
 
-      await this.plugin.cardStore.updateVariants(card, (vs, eligible) => {
+      await this.plugin.cardStore.updateVariants(card, (vs) => {
         const idx = vs.findIndex(v => v.question.trim() === question.trim());
         if (idx === -1) return;
         vs[idx] = {
@@ -123,7 +123,6 @@ export class PregenManager {
           gapDifficulties: undefined,
           recordMs: null,
         };
-        if (!eligible.includes(replacement.exerciseType)) eligible.push(replacement.exerciseType);
       });
       this.plugin.qaCache.delete(card.path);
       return true;

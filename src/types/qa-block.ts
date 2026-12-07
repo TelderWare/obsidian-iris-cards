@@ -4,18 +4,17 @@ import { encodeGapAlt, decodeGapAlt } from "./gap-alternates";
 export function parseQABlock(fullContent: string): ParsedQA {
   const noFm = fullContent.replace(/^---[\s\S]*?---\n*/, "");
   const sepIdx = noFm.lastIndexOf("\n---\nQ: ");
-  // Also check for blocks that start with Eligible: before any Q:
+  // Older files start the block with an "Eligible: …" line; it's ignored.
   const eligibleSepIdx = noFm.lastIndexOf("\n---\nEligible: ");
   const blockStart = eligibleSepIdx !== -1 ? Math.min(eligibleSepIdx, sepIdx === -1 ? Infinity : sepIdx) : sepIdx;
 
   if (blockStart === -1 || blockStart === Infinity) {
-    return { body: noFm.trim(), eligibleTypes: [], variants: [] };
+    return { body: noFm.trim(), variants: [] };
   }
 
   const body = noFm.slice(0, blockStart).trim();
   const lines = noFm.slice(blockStart + 5).split("\n"); // skip "\n---\n"
 
-  let eligibleTypes: ExerciseType[] = [];
   const variants: QAVariant[] = [];
   let type: ExerciseType = "Q&A";
   let q = "";
@@ -44,7 +43,7 @@ export function parseQABlock(fullContent: string): ParsedQA {
 
   for (const line of lines) {
     if (line.startsWith("Eligible: ")) {
-      eligibleTypes = line.slice(10).split(",").map(s => s.trim()).filter((s): s is ExerciseType => exerciseSet.has(s));
+      continue;
     } else if (line.startsWith("Q: ")) {
       pushVariant();
       q = line.slice(3).trim();
@@ -95,7 +94,7 @@ export function parseQABlock(fullContent: string): ParsedQA {
   }
   pushVariant();
 
-  return { body, eligibleTypes, variants };
+  return { body, variants };
 }
 
 /**
@@ -148,8 +147,8 @@ function mergeVariants(a: QAVariant, b: QAVariant): QAVariant {
   };
 }
 
-export function buildQABlock(variants: QAVariant[], eligibleTypes: ExerciseType[] = []): string {
-  if (variants.length === 0 && eligibleTypes.length === 0) return "";
+export function buildQABlock(variants: QAVariant[]): string {
+  if (variants.length === 0) return "";
   const entries = variants.map(v => {
     // Cloze has no separate answer — the *starred* gap terms in Q are the answers.
     // Paired True/False, Pairs, and Multi-step keep their whole payload in Q
@@ -193,8 +192,24 @@ export function buildQABlock(variants: QAVariant[], eligibleTypes: ExerciseType[
     }
     return entry;
   });
-  const eligibleLine = eligibleTypes.length > 0 ? `Eligible: ${eligibleTypes.join(", ")}\n\n` : "";
-  return "\n\n---\n" + eligibleLine + entries.join("\n\n") + "\n";
+  return "\n\n---\n" + entries.join("\n\n") + "\n";
+}
+
+/**
+ * The file without its old "Eligible: …" line (and the blank line after it),
+ * or the same string when it has none. Only that line is cut: the cards are
+ * left exactly as written. A block that held nothing else goes entirely.
+ */
+export function removeEligibleLine(content: string): string {
+  const idx = content.lastIndexOf("\n---\nEligible: ");
+  if (idx === -1) return content;
+  const lineStart = idx + 5;
+  let lineEnd = content.indexOf("\n", lineStart);
+  lineEnd = lineEnd === -1 ? content.length : lineEnd + 1;
+  if (content.startsWith("\n", lineEnd)) lineEnd++;
+  const rest = content.slice(lineEnd);
+  if (!rest.trim()) return content.slice(0, idx).trimEnd() + "\n";
+  return content.slice(0, lineStart) + rest;
 }
 
 export function stripQABlock(fullContent: string): string {
