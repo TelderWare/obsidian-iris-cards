@@ -53,6 +53,8 @@ export interface IrisCardsSettings {
   authorLastType: string;
   hotkeysConfiguredV4: boolean;
   displayTitleBackfillV1: boolean;
+  // Card keys already added to Elegance's hidden list (each is added once).
+  eleganceHiddenKeys: string[];
 }
 
 export const DEFAULT_SETTINGS: IrisCardsSettings = {
@@ -85,6 +87,7 @@ export const DEFAULT_SETTINGS: IrisCardsSettings = {
   authorLastType: "qa",
   hotkeysConfiguredV4: false,
   displayTitleBackfillV1: false,
+  eleganceHiddenKeys: [],
 };
 
 /** Models the Marking model dropdown offers; a saved choice outside these
