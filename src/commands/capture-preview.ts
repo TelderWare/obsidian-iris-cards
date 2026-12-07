@@ -1,18 +1,16 @@
 import { App, Modal, TFile } from "obsidian";
-import type { ExerciseType, QAVariant } from "../types/exercises";
 import { exerciseTypeLabel } from "../types/exercises";
-import { buildTableCards, type ColumnRole, type ParsedTable } from "./table-cards";
 import type { AgentCard, AgentResult } from "../agent/card-agent";
 
 /**
  * The preview a capture shows before it writes cards. It says what the
  * selection was read as and lists every card it would make; each can be left
- * out. Three sources:
+ * out. Two sources:
  *
- *   - table: cards made locally from a Markdown table. Cards already made
- *     from this note show greyed; the column roles can be changed, with the
- *     list following along; a group name can be given; and "Save as one card"
- *     undoes the guess and keeps the selection as a single fact.
+ *   - facts: a table Claude has read as a list of facts. Each is saved as its
+ *     own card, and the card writer writes its questions in the background.
+ *     Facts already captured from this note show greyed; a group name can be
+ *     given; and "Save as one card" keeps the table as a single fact.
  *   - agent: the card writer's cards for one fact, each with the line saying
  *     what it tests. "Try again with a note…" reruns the writer with the note;
  *     "Save fact only" keeps the fact with no cards, to write by hand later.
@@ -21,16 +19,13 @@ import type { AgentCard, AgentResult } from "../agent/card-agent";
  * closed without saving.
  */
 
-/** A card the capture would write. Facts without a variant are written later
- * (the card writer, or the authoring step in review). */
+/** A fact the capture would save; its questions are written later. */
 export interface PlannedCard {
   factText: string;
-  variant?: QAVariant;
-  eligible?: ExerciseType[];
 }
 
 export type CaptureSource =
-  | { kind: "table"; table: ParsedTable; roles: ColumnRole[] }
+  | { kind: "facts"; facts: string[] }
   | {
       kind: "agent";
       fact: string;
@@ -52,12 +47,6 @@ export interface PreviewOpts {
   existingGroups: string[];
 }
 
-const ROLE_LABELS: Record<ColumnRole, string> = {
-  identifying: "Names the row",
-  describing: "Asked about",
-  ignore: "Leave out",
-};
-
 interface Row {
   key: string;
   label: string;
@@ -70,8 +59,7 @@ interface Row {
 
 class CapturePreviewModal extends Modal {
   private done = false;
-  private roles: ColumnRole[];
-  /** Cards switched off, by key — kept across role changes so a choice sticks. */
+  /** Cards switched off, by key. */
   private unchecked = new Set<string>();
   private groupName = "";
   private rows: Row[] = [];
@@ -90,7 +78,6 @@ class CapturePreviewModal extends Modal {
   constructor(app: App, private opts: PreviewOpts, private onDone: (r: PreviewResult | null) => void) {
     super(app);
     const src = opts.source;
-    this.roles = src.kind === "table" ? [...src.roles] : [];
     if (src.kind === "agent") this.agentResult = src.result;
   }
 
@@ -100,14 +87,13 @@ class CapturePreviewModal extends Modal {
     this.modalEl.addClass("iris-capture-modal");
     const src = opts.source;
 
-    if (src.kind === "table") {
-      const r = src.table.rows.length;
-      this.setTitle("Cards from a table");
+    if (src.kind === "facts") {
+      const n = src.facts.length;
+      this.setTitle("Facts from a table");
       contentEl.createEl("p", {
         cls: "iris-capture-desc",
-        text: `${r} row${r === 1 ? "" : "s"}, ${src.table.headers.length} columns. Each row gets one Multi-sided card from the columns that name it, and a question for each column that's asked about.`,
+        text: `Claude read the table as ${n} fact${n === 1 ? "" : "s"}. Each is saved as its own card, and its questions are written in the background.`,
       });
-      this.buildRoles(contentEl, src.table);
     } else {
       this.setTitle("New cards");
       const fact = src.fact.split("\n").filter(l => l.trim() && !/^\s*\(Context:/i.test(l)).join(" ");
@@ -160,29 +146,6 @@ class CapturePreviewModal extends Modal {
 
     this.rebuildRows();
     window.setTimeout(() => this.saveBtn.focus(), 0);
-  }
-
-  private buildRoles(parent: HTMLElement, table: ParsedTable): void {
-    const grid = parent.createDiv({ cls: "iris-capture-roles" });
-    table.headers.forEach((header, c) => {
-      const row = grid.createDiv({ cls: "iris-capture-role" });
-      const label = row.createDiv({ cls: "iris-capture-role-name" });
-      label.createSpan({ text: header || `Column ${c + 1}` });
-      const samples = table.rows.map(r => r[c]).filter(Boolean).slice(0, 3);
-      if (samples.length > 0) {
-        label.createSpan({ cls: "iris-capture-role-sample", text: samples.join(", ") + (table.rows.length > 3 ? ", …" : "") });
-      }
-      const select = row.createEl("select", { cls: "dropdown" });
-      select.setAttr("aria-label", `Role of ${header || `column ${c + 1}`}`);
-      for (const role of Object.keys(ROLE_LABELS) as ColumnRole[]) {
-        select.createEl("option", { text: ROLE_LABELS[role], attr: { value: role } });
-      }
-      select.value = this.roles[c];
-      select.addEventListener("change", () => {
-        this.roles[c] = select.value as ColumnRole;
-        this.rebuildRows();
-      });
-    });
   }
 
   private buildGroup(parent: HTMLElement): void {
@@ -259,7 +222,7 @@ class CapturePreviewModal extends Modal {
     return this.agentResult?.kind === "cards" ? this.agentResult.cards : [];
   }
 
-  /** Recompute the cards (a role changed, or a retry came back) and redraw. */
+  /** Recompute the cards (a retry came back) and redraw. */
   private rebuildRows(): void {
     const src = this.opts.source;
     this.rows = [];
@@ -275,7 +238,7 @@ class CapturePreviewModal extends Modal {
       this.renderList();
       return;
     }
-    const planned: PlannedCard[] = buildTableCards(src.table, this.roles);
+    const planned: PlannedCard[] = src.facts.map(f => ({ factText: f }));
     const seen = new Set<string>();
     for (const card of planned) {
       const { key, existing } = this.opts.lookup(card.factText);
@@ -292,8 +255,8 @@ class CapturePreviewModal extends Modal {
       const src = this.opts.source;
       this.listEl.createDiv({
         cls: "iris-capture-empty",
-        text: src.kind !== "agent"
-          ? "Nothing to make yet. A row needs two columns that name it, or one that names it and one that's asked about."
+        text: src.kind === "facts"
+          ? "Claude found no facts in this table. Save it as one card instead, or cancel."
           : this.agentResult?.kind === "declined"
             ? `No cards: ${this.agentResult.reason || "the writer found nothing worth testing."}`
             : "No cards were written. Try again with a note, or save the fact and write them yourself.",
@@ -368,10 +331,8 @@ class CapturePreviewModal extends Modal {
   }
 }
 
-/** One line for the list: a table question reads as question → answer, a
- * Multi-sided card or a fact as its lines joined. */
+/** One line for the list: the fact's lines joined. */
 function cardLabel(card: PlannedCard): string {
-  if (card.variant?.exerciseType === "Q&A") return `${card.variant.question} → ${card.variant.answer}`;
   return card.factText.split("\n").map(l => l.trim()).filter(Boolean).join(" · ");
 }
 

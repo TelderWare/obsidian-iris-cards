@@ -7,12 +7,12 @@ import { encodeImageOcclusion, extractImagePath, type OcclusionRegion } from "..
 import { buildQABlock, parseQABlock } from "../types/qa-block";
 import { buildCardAuthorForm, type AuthoredCard } from "../review/card-author";
 import { getGroupOrders, getParentNoteName } from "../scheduler";
-import { inferColumnRoles, parseMarkdownTable } from "./table-cards";
 import { previewCapture, type PlannedCard } from "./capture-preview";
 import { aiEnabled } from "../ai";
 import { writeCardsFor } from "../agent/run";
 import { saveAgentCards, contextLineOf, AI_CARDS_KEY } from "../agent/save-cards";
 import { recordFeedback } from "../agent/style";
+import { isMarkdownTable, tableToFacts } from "../agent/table-facts";
 import type { AgentResult } from "../agent/card-agent";
 
 /** How many card links a toast lists before summarising the rest. */
@@ -198,14 +198,25 @@ async function captureSelection(
     return;
   }
 
-  // A Markdown table would make many cards from one guess about its columns,
-  // so they're shown first. The preview lists every card (each can be
-  // dropped), lets the column roles be changed, takes the group name, and can
-  // fall back to keeping the selection as one card.
-  const table = parseMarkdownTable(rawSelection);
-  if (table) {
+  // A Markdown table, with AI on: Claude reads it as a list of standalone
+  // facts, shown first. Each kept fact is saved as its own card, with its
+  // questions written in the background. The preview takes a group name and
+  // can fall back to keeping the table as one card. With AI off, a table is
+  // saved as one fact like any other selection.
+  if (aiEnabled(plugin) && isMarkdownTable(rawSelection)) {
+    const reading = new Notice("Reading the table…", 0);
+    let facts: string[];
+    try {
+      facts = await tableToFacts(plugin, rawSelection, contextLine);
+    } catch (err) {
+      console.error("[Iris] reading table failed", err);
+      new Notice(`Couldn't read the table: ${(err as Error).message} Nothing was saved.`, 8000);
+      return;
+    } finally {
+      reading.hide();
+    }
     const result = await previewCapture(plugin.app, {
-      source: { kind: "table", table, roles: inferColumnRoles(table) },
+      source: { kind: "facts", facts },
       lookup: (text) => {
         const key = factKey(text);
         return { key, existing: captured.get(key) };
@@ -301,10 +312,9 @@ async function captureWithAgent(
 }
 
 /**
- * Write the table cards the capture preview kept. Each has a finished variant
- * with Eligible locked to its own type, so pregeneration sees it as fully
- * covered. In a group, they're all reviewable at once: a table makes several
- * cards per row, and starting them one at a time would leave just the first.
+ * Save the facts a table preview kept, each as its own card. The card writer
+ * writes their questions in the background. In a group, all are reviewable at
+ * once.
  */
 async function saveCards(
   plugin: IrisCardsPlugin,
@@ -318,21 +328,16 @@ async function saveCards(
   const saved: { file: TFile; text: string }[] = [];
   for (const card of cards) {
     order++;
-    const body = contextLine ? `${contextLine}
-
-${card.factText}` : card.factText;
+    const body = contextLine ? `${contextLine}\n\n${card.factText}` : card.factText;
     const group = groupName ? { name: groupName, order, waiting: false } : undefined;
     const file = await plugin.cardStore.createCard(cardsFolder, body, source, group);
-    if (card.variant) {
-      await plugin.app.vault.process(file, (content) => content + buildQABlock([card.variant!], card.eligible ?? [card.variant!.exerciseType]));
-      plugin.qaCache.delete(file.path);
-    }
+    plugin.pregen.pregenerateQA(file, plugin.settings.anthropicApiKey);
     saved.push({ file, text: card.factText });
   }
 
   refreshBadgeWhenIndexed(plugin);
   const count = `${cards.length} card${cards.length === 1 ? "" : "s"}`;
-  notifyCards(plugin, groupName ? `${count} saved to "${groupName}".` : `${count} saved.`, saved);
+  notifyCards(plugin, `${groupName ? `${count} saved to "${groupName}"` : `${count} saved`}. Writing their questions in the background.`, saved);
 }
 
 /** Update the ribbon badge once the new cards' metadata is indexed. */

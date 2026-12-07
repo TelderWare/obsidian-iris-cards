@@ -1645,34 +1645,6 @@ input.iris-group-name-input {
   font-size: 0.9em;
 }
 
-.iris-capture-roles {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-bottom: 16px;
-}
-
-.iris-capture-role {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.iris-capture-role-name {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.iris-capture-role-sample {
-  color: var(--text-faint);
-  font-size: 0.8em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .iris-capture-list-head {
   display: flex;
   align-items: baseline;
