@@ -1,50 +1,3 @@
-import { callClaudeTool, TITLE_HINT } from "../api/client";
-
-const SOLVE_EQUATION_PROMPT =
-  "You are an exercise generator. Given a fact containing an equation or quantitative relationship, generate a problem template. State the problem directly — no narrator or word-problem framing. Just say what to compute (e.g. 'Find the acid dissociation constant given [A-], [H+], and [HA].'). Define each known variable with a name, a realistic range (min and max), units, and number of significant figures. Specify which variable the learner must solve for. Do not name or provide the equation." + TITLE_HINT;
-
-const SOLVE_EQUATION_TOOL = {
-  name: "solve_equation",
-  description: "Return a problem template with a problem statement, known variables with ranges, a target variable, and a formula for internal validation.",
-  input_schema: {
-    type: "object" as const,
-    properties: {
-      problem: { type: "string" as const, description: "Direct problem statement. No narrator or word-problem framing. Do not mention the equation name or formula." },
-      knowns: {
-        type: "array" as const,
-        items: {
-          type: "object" as const,
-          properties: {
-            name: { type: "string" as const, description: "Human-readable name (e.g. 'mass')" },
-            symbol: { type: "string" as const, description: "Short variable symbol (e.g. 'm')" },
-            min: { type: "number" as const, description: "Minimum realistic value" },
-            max: { type: "number" as const, description: "Maximum realistic value" },
-            units: { type: "string" as const, description: "Units (e.g. 'kg', 'm/s')" },
-            sigfigs: { type: "number" as const, description: "Number of significant figures" },
-          },
-          required: ["name", "symbol", "min", "max", "units", "sigfigs"],
-        },
-        description: "Known variables the learner is given",
-      },
-      target: {
-        type: "object" as const,
-        properties: {
-          name: { type: "string" as const, description: "Human-readable name of the variable to solve for" },
-          symbol: { type: "string" as const, description: "Short variable symbol" },
-          units: { type: "string" as const, description: "Units of the answer" },
-          sigfigs: { type: "number" as const, description: "Number of significant figures for the answer" },
-        },
-        required: ["name", "symbol", "units", "sigfigs"],
-      },
-      formula: {
-        type: "string" as const,
-        description: "JavaScript expression using ONLY the known variable symbols that computes the target value. E.g. 'm * a' when solving for F. Use Math.sqrt(), Math.pow(), Math.PI, Math.log() for advanced operations. Not shown to learner.",
-      },
-    },
-    required: ["problem", "knowns", "target", "formula"],
-  },
-};
-
 export interface SolveEquationKnown {
   name: string;
   symbol: string;
@@ -66,22 +19,6 @@ export interface SolveEquationResult {
   knowns: SolveEquationKnown[];
   target: SolveEquationTarget;
   formula: string;
-}
-
-export async function generateSolveEquation(
-  content: string,
-  apiKey: string,
-  model: string,
-): Promise<SolveEquationResult> {
-  const r = await callClaudeTool<SolveEquationResult>(
-    apiKey, model, SOLVE_EQUATION_PROMPT, content, SOLVE_EQUATION_TOOL, 600,
-  );
-  return {
-    problem: r.problem ?? "",
-    knowns: r.knowns ?? [],
-    target: r.target ?? { name: "", symbol: "", units: "", sigfigs: 3 },
-    formula: r.formula ?? "",
-  };
 }
 
 /** Encode a Solve Equation problem into Q/A fields for storage. */

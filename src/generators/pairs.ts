@@ -1,5 +1,5 @@
 /**
- * Pairs (shown as "Double-sided") — a multi-sided card the user authors by
+ * Pairs (shown as "Multi-sided") — a multi-sided card the user authors by
  * hand. Each side has markdown content and an optional field name
  * ("structure", "name", "function", "three-letter code", …). A presentation
  * shows one side and asks the learner to recall another; with 3+ sides each

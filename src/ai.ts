@@ -11,7 +11,18 @@ export function aiEnabled(plugin: IrisCardsPlugin): boolean {
   return plugin.settings.aiFeatures && (!!plugin.settings.anthropicApiKey || hasRelay());
 }
 
-/** Whether typed answers may be marked by the LLM (vs. local match / self-grade). */
+/** Whether Jev is the chosen marker and has a key. It needs no Claude backend:
+ * with Jev alone, its verdict always stands. */
+export function jevMarkingEnabled(plugin: IrisCardsPlugin): boolean {
+  return plugin.settings.aiFeatures && plugin.settings.marker === "jev" && !!plugin.settings.typesafeApiKey;
+}
+
+/** Whether any marking backend can run: Claude (key or relay) or Jev. */
+export function markingAvailable(plugin: IrisCardsPlugin): boolean {
+  return aiEnabled(plugin) || jevMarkingEnabled(plugin);
+}
+
+/** Whether typed answers may be marked by AI (vs. local match / self-grade). */
 export function llmMarkingEnabled(plugin: IrisCardsPlugin): boolean {
-  return aiEnabled(plugin) && plugin.settings.autoMark;
+  return markingAvailable(plugin) && plugin.settings.autoMark;
 }

@@ -1,6 +1,6 @@
 /**
- * The review feedback sounds, shared by the review view, the homepage widget,
- * and audio review so all three sound identical. Oscillator-based, no assets.
+ * The review feedback sounds, shared by the review view and audio review so
+ * both sound identical. Oscillator-based, no assets.
  * Correct: two-note rising chime. Incorrect: low square-wave buzz.
  * Returns how long the sound lasts, in ms, for callers that sequence audio.
  */

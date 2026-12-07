@@ -1,60 +1,7 @@
-import { callClaudeTool, getRelay, TITLE_HINT } from "../api/client";
+import { callClaudeTool, getRelay, hasRelay } from "../api/client";
+import { jevConfigured } from "../api/jev";
+import { jevMarkAnswer, isSure } from "./jev-marking";
 import { type MarkResult, marked, markFailed } from "../types/marking";
-
-const SYSTEM_PROMPT =
-  "You are a flashcard generator. Given some information, generate exactly one question and one concise answer that tests recall. Name the specific subject in the question to anchor it. The answer must not be extractable from the question." + TITLE_HINT;
-
-const QA_TOOL = {
-  name: "flashcard",
-  description: "Return a single flashcard question and answer.",
-  input_schema: {
-    type: "object" as const,
-    properties: {
-      question: { type: "string" as const, description: "The question to test recall" },
-      answer: { type: "string" as const, description: "The concise answer" },
-    },
-    required: ["question", "answer"],
-  },
-};
-
-export async function generateQA(
-  content: string,
-  apiKey: string,
-  model: string,
-): Promise<{ question: string; answer: string }> {
-  const r = await callClaudeTool<{ question: string; answer: string }>(
-    apiKey, model, SYSTEM_PROMPT, content, QA_TOOL, 300,
-  );
-  return { question: r.question ?? "Could not generate question.", answer: r.answer ?? "Could not generate answer." };
-}
-
-const VARIANT_PROMPT =
-  "You are a flashcard generator. Given a question and answer, generate one alternate question that tests the same knowledge from a different angle. The alternate should approach the material from the opposite direction or reframe it. The answer should be concise.";
-
-const VARIANT_TOOL = {
-  name: "alternate",
-  description: "Return one alternate flashcard question and answer.",
-  input_schema: {
-    type: "object" as const,
-    properties: {
-      question: { type: "string" as const, description: "The alternate question" },
-      answer: { type: "string" as const, description: "The concise answer" },
-    },
-    required: ["question", "answer"],
-  },
-};
-
-export async function generateVariant(
-  question: string,
-  answer: string,
-  apiKey: string,
-  model: string,
-): Promise<{ question: string; answer: string }> {
-  const r = await callClaudeTool<{ question: string; answer: string }>(
-    apiKey, model, VARIANT_PROMPT, `Question: ${question}\nAnswer: ${answer}`, VARIANT_TOOL, 300,
-  );
-  return { question: r.question ?? "Could not generate question.", answer: r.answer ?? "Could not generate answer." };
-}
 
 const JUDGE_PROMPT =
   "You are a flashcard reviewer. Given a question, the correct answer, and the user's answer, judge whether the user's answer is factually correct. Be lenient with phrasing and synonyms, but strict on factual accuracy — a wrong fact is wrong even if it sounds similar. For example, 'the hunt' and 'hunting' are the same concept (correct), but 'Ares' is not 'Artemis' (incorrect).";
@@ -97,6 +44,20 @@ export async function markAnswer(
     skipNLI?: boolean;
   },
 ): Promise<MarkResult<boolean>> {
+  // Jev first, when it's the chosen marker: it answers in a fraction of a
+  // second. A sure verdict stands; an unsure one goes on to the slower judges
+  // below when one is set up, else Jev's lean decides. If Jev can't be reached
+  // the judges below take over the same way.
+  if (jevConfigured() && userAnswer.trim()) {
+    const claudeAvailable = !!apiKey || hasRelay();
+    try {
+      const p = await jevMarkAnswer(question, correctAnswer, userAnswer);
+      if (isSure(p) || !claudeAvailable) return marked(p >= 0.5);
+    } catch (err) {
+      if (!claudeAvailable) return markFailed(err);
+      console.warn("iris-cards: Jev marking failed; falling back", err);
+    }
+  }
   try {
     // When no canonical answer is provided (e.g. Correct the Mistake), skip NLI
     // and go straight to Claude with an open-ended factual-accuracy prompt.
@@ -147,15 +108,14 @@ export async function markAnswer(
 const APPEAL_PROMPT =
   "You are a flashcard reviewer. The user was asked a question and gave an answer. Judge whether the user's answer is factually correct for the question asked. Be lenient with phrasing, synonyms, and partial answers — if the user clearly knows the material, mark it correct.";
 
-const APPEAL_MODEL = "claude-opus-4-6";
-
 export async function appealAnswer(
   question: string,
   userAnswer: string,
   apiKey: string,
+  model: string,
 ): Promise<boolean> {
   const r = await callClaudeTool<{ correct: boolean }>(
-    apiKey, APPEAL_MODEL, APPEAL_PROMPT,
+    apiKey, model, APPEAL_PROMPT,
     `Question: ${question}\nUser's answer: ${userAnswer}`,
     JUDGE_TOOL, 100,
   );

@@ -78,48 +78,6 @@ export function optimalInterval(stability: number, desiredRetention: number): nu
   return (stability / FACTOR) * (Math.pow(desiredRetention, 1 / DECAY) - 1);
 }
 
-// ─── Leitner boxes ──────────────────────────────────────────────────────
-// Standard Leitner system: cards live in numbered boxes with fixed review
-// intervals. A correct answer moves the card up one box; an incorrect answer
-// sends it back to box 1. Runs alongside FSRS state (stability/difficulty keep
-// updating), so switching algorithms either way loses nothing.
-
-export const LEITNER_INTERVALS = [1, 2, 4, 8, 16]; // days per box, boxes 1..5
-export const LEITNER_MAX_BOX = LEITNER_INTERVALS.length;
-
-export function leitnerNextBox(prevBox: number, correct: boolean): number {
-  if (!correct) return 1;
-  return Math.min(Math.max(1, Math.round(prevBox)) + 1, LEITNER_MAX_BOX);
-}
-
-/**
- * Current box of a card. Cards that predate Leitner (no `box` field) derive a
- * starting box from their FSRS stability — the largest box whose interval fits
- * within the card's current optimal interval — so switching algorithms doesn't
- * reset progress.
- */
-export function getLeitnerBox(fm: Record<string, unknown> | undefined, desiredRetention = 0.9): number {
-  const raw = fm?.["box"];
-  if (typeof raw === "number" && isFinite(raw)) {
-    return Math.min(Math.max(1, Math.round(raw)), LEITNER_MAX_BOX);
-  }
-  const interval = optimalInterval(getStability(fm), desiredRetention);
-  let box = 1;
-  for (let i = 1; i < LEITNER_INTERVALS.length; i++) {
-    if (LEITNER_INTERVALS[i] <= interval) box = i + 1;
-  }
-  return box;
-}
-
-/** Next-due ISO timestamp for a card in `box` (UTC-midnight of the target day,
- * same convention as computeNextDue). */
-export function leitnerDueIso(box: number): string {
-  const days = LEITNER_INTERVALS[Math.min(Math.max(1, Math.round(box)), LEITNER_MAX_BOX) - 1];
-  const due = new Date(Date.now() + days * MS_PER_DAY);
-  due.setUTCHours(0, 0, 0, 0);
-  return due.toISOString();
-}
-
 // ─── Fact groups ────────────────────────────────────────────────────────
 // Cards can carry `group: <human-readable name>`, `group-order: <n>`, and
 // `waiting: true` frontmatter (stamped by bulk capture, freely hand-editable).
@@ -481,9 +439,14 @@ function getModuleDisplayName(file: TFile, fm: Record<string, unknown>, code: st
   return stripped || base || code;
 }
 
-/** How long a freshly written card sits out of the due queue before its first
- * review. Long enough that the wording isn't still in working memory. */
-export const NEW_CARD_COOLDOWN_MS = 10 * 60 * 1000;
+/** A freshly written card sits out of the due queue until the next local day,
+ * so its first review tests recall rather than the wording still in working
+ * memory. `offsetDays` shifts "now" for day-ahead forecasts. */
+export function isNewCardReady(file: TFile, offsetDays = 0): boolean {
+  const created = new Date(file.stat.ctime);
+  const firstDue = new Date(created.getFullYear(), created.getMonth(), created.getDate() + 1).getTime();
+  return Date.now() + offsetDays * MS_PER_DAY >= firstDue;
+}
 
 export function getDueCards(app: App, cardsFolder: string, offsetDays = 0, moduleFilter?: Set<string>, desiredRetention = 0.9, noteFilter?: string): TFile[] {
   const scored: { file: TFile; overdueRatio: number }[] = [];
@@ -501,12 +464,11 @@ export function getDueCards(app: App, cardsFolder: string, offsetDays = 0, modul
     const lastReviewed = (fm?.["last-reviewed"] as string) ?? null;
     const dt = elapsedDays(lastReviewed, offsetDays);
     if (!isFinite(dt)) {
-      // Never reviewed — normally the front of the queue. Hold a card back for
-      // a short while after it's written: being asked a question you typed a
-      // minute ago tests short-term memory, not recall. Infinite/practice mode
+      // Never reviewed — normally the front of the queue, but held back until
+      // the day after it's written: being asked a question you just typed
+      // tests short-term memory, not recall. Infinite/practice mode
       // (getAllCards) deliberately ignores this.
-      // offsetDays is honoured so day-ahead forecasts still count the card.
-      if (Date.now() + offsetDays * MS_PER_DAY - file.stat.ctime < NEW_CARD_COOLDOWN_MS) return;
+      if (!isNewCardReady(file, offsetDays)) return;
       scored.push({ file, overdueRatio: Infinity });
       return;
     }
@@ -597,7 +559,7 @@ export function getAllCards(app: App, cardsFolder: string, moduleFilter?: Set<st
 
 export function countDueFromCache(app: App, cardsFolder: string, offsetDays = 0, desiredRetention = 0.9, moduleFilter?: Set<string>): number {
   let count = 0;
-  forEachCard(app, cardsFolder, (_file, fm) => {
+  forEachCard(app, cardsFolder, (file, fm) => {
     if (fm?.["all-suspended"]) return;
     if (fm?.["waiting"]) return;
     if (moduleFilter && moduleFilter.size > 0) {
@@ -606,7 +568,7 @@ export function countDueFromCache(app: App, cardsFolder: string, offsetDays = 0,
     }
     const lastReviewed = (fm?.["last-reviewed"] as string) ?? null;
     const dt = elapsedDays(lastReviewed, offsetDays);
-    if (!isFinite(dt)) { count++; return; }
+    if (!isFinite(dt)) { if (isNewCardReady(file, offsetDays)) count++; return; }
 
     const nextDue = fm?.["next-due"] as string | undefined;
     if (nextDue) {

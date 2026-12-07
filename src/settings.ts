@@ -1,11 +1,9 @@
 import { App, DropdownComponent, Notice, PluginSettingTab, Setting } from "obsidian";
 import type IrisCardsPlugin from "./main";
-import { collectCardLogs, countSamples, optimizeFSRS } from "./fsrs-optimizer";
-import { setFSRSWeights, LEITNER_INTERVALS } from "./scheduler";
+import { setFSRSWeights } from "./scheduler";
 import { describeVoice, elevenLabsTTS, fetchVoices, type ElevenLabsVoice } from "./api/elevenlabs";
 
 export type BadgePosition = "top-right" | "top-left" | "bottom-right" | "bottom-left" | "off";
-export type SchedulerAlgorithm = "fsrs" | "leitner";
 export type ElevenLabsModel = "eleven_flash_v2_5" | "eleven_turbo_v2_5" | "eleven_multilingual_v2" | "eleven_v3";
 
 export interface IrisCardsSettings {
@@ -16,10 +14,16 @@ export interface IrisCardsSettings {
   aiFeatures: boolean;
   // Experimental features (currently: audio-only review mode).
   experimentalMode: boolean;
-  // Scheduling algorithm: FSRS (default) or a standard Leitner box system.
-  scheduler: SchedulerAlgorithm;
   anthropicApiKey: string;
   claudeModel: string;
+  // The card-writing agent's model, and the vault note holding the learner's
+  // card-style preferences it reads on every run.
+  cardAgentModel: string;
+  cardStylePath: string;
+  // Who marks typed answers: Claude alone, or Jev (TypeSafe's fast decision
+  // model) first, with Claude settling the answers Jev is unsure of.
+  marker: "claude" | "jev";
+  typesafeApiKey: string;
   autoMark: boolean;
   soundFeedback: boolean;
   flashFeedback: boolean;
@@ -56,9 +60,12 @@ export const DEFAULT_SETTINGS: IrisCardsSettings = {
   cardsFolder: "Iris Cards",
   aiFeatures: false,
   experimentalMode: false,
-  scheduler: "fsrs",
   anthropicApiKey: "",
-  claudeModel: "claude-sonnet-4-6",
+  claudeModel: "claude-sonnet-5-5",
+  cardAgentModel: "claude-opus-5-5",
+  cardStylePath: "Card style.md",
+  marker: "claude",
+  typesafeApiKey: "",
   autoMark: false,
   soundFeedback: true,
   flashFeedback: true,
@@ -81,6 +88,10 @@ export const DEFAULT_SETTINGS: IrisCardsSettings = {
   hotkeysConfiguredV4: false,
   displayTitleBackfillV1: false,
 };
+
+/** Models the Marking model dropdown offers; a saved choice outside these
+ * (an older model) falls back to the default. */
+export const MARKING_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
 
 export const FSRS_MIN_SAMPLES = 500;
 
@@ -139,27 +150,10 @@ export class IrisCardsSettingTab extends PluginSettingTab {
     // ─── Scheduling ─────────────────────────────────────────
     containerEl.createEl("h3", { text: "Scheduling" });
 
-    new Setting(containerEl).setName("Algorithm").setDesc("FSRS adapts intervals to your memory model. Leitner is a standard box system: correct moves a card up a box, incorrect sends it back to box 1.").addDropdown(d =>
-      d.addOption("fsrs", "FSRS")
-        .addOption("leitner", "Leitner boxes")
-        .setValue(s.scheduler).onChange(async (v) => {
-          s.scheduler = v as SchedulerAlgorithm;
-          await save();
-          this.plugin.updateBadge();
-          this.display();
-        }));
+    new Setting(containerEl).setName("Desired retention").setDesc("Target probability of remembering a card when it comes due (0.70–0.97). Higher = more frequent reviews.").addSlider(sl =>
+      sl.setLimits(0.70, 0.97, 0.01).setValue(s.desiredRetention).setDynamicTooltip().onChange(async (v) => { s.desiredRetention = v; await save(); this.plugin.updateBadge(); }));
 
-    if (s.scheduler === "fsrs") {
-      new Setting(containerEl).setName("Desired retention").setDesc("Target probability of remembering a card when it comes due (0.70–0.97). Higher = more frequent reviews.").addSlider(sl =>
-        sl.setLimits(0.70, 0.97, 0.01).setValue(s.desiredRetention).setDynamicTooltip().onChange(async (v) => { s.desiredRetention = v; await save(); this.plugin.updateBadge(); }));
-
-      this.renderFSRSStatus(containerEl);
-    } else {
-      containerEl.createDiv({
-        cls: "setting-item-description",
-        text: `Box intervals: ${LEITNER_INTERVALS.join(", ")} days. Cards keep their FSRS history, so you can switch back at any time.`,
-      });
-    }
+    this.renderFSRSStatus(containerEl);
 
     // ─── AI features ────────────────────────────────────────
     containerEl.createEl("h3", { text: "AI features" });
@@ -172,13 +166,33 @@ export class IrisCardsSettingTab extends PluginSettingTab {
         t.setPlaceholder("sk-ant-...").setValue(s.anthropicApiKey).onChange(async (v) => { s.anthropicApiKey = v.trim(); await save(); });
       });
 
-      new Setting(containerEl).setName("Claude model").setDesc("Model used for generating review questions.").addDropdown(d =>
-        d.addOption("claude-opus-4-6", "Claude Opus 4.6")
-          .addOption("claude-sonnet-4-6", "Claude Sonnet 4.6")
-          .addOption("claude-haiku-4-5-20251001", "Claude Haiku 4.5")
+      new Setting(containerEl).setName("Card writer model").setDesc("Model the card writer uses to turn captured facts into cards.").addDropdown(d =>
+        d.addOption("claude-opus-5-5", "Claude Opus 5.5")
+          .addOption("claude-sonnet-5-5", "Claude Sonnet 5.5")
+          .addOption("claude-haiku-5-5", "Claude Haiku 5.5")
+          .setValue(s.cardAgentModel).onChange(async (v) => { s.cardAgentModel = v; await save(); }));
+
+      addText("Card style note", "Vault note with your card preferences. The card writer reads it on every run and updates it from your edits and retry notes; edit it freely.", "cardStylePath", "Card style.md");
+
+      new Setting(containerEl).setName("Marking model").setDesc("Model used to mark typed answers, settle appeals and suggest image occlusions.").addDropdown(d =>
+        d.addOption("claude-opus-5-5", "Claude Opus 5.5")
+          .addOption("claude-sonnet-5-5", "Claude Sonnet 5.5")
+          .addOption("claude-haiku-5-5", "Claude Haiku 5.5")
           .setValue(s.claudeModel).onChange(async (v) => { s.claudeModel = v; await save(); }));
 
-      addToggle("Auto-mark", "Let Claude mark your typed answer instead of self-marking.", "autoMark");
+      addToggle("Auto-mark", "Let AI mark your typed answer instead of self-marking.", "autoMark");
+
+      new Setting(containerEl).setName("Marker").setDesc("Jev is TypeSafe's fast decision model: it marks in a fraction of a second, and answers it's unsure of go on to Claude when Claude is set up. Appeals always go to Claude.").addDropdown(d =>
+        d.addOption("claude", "Claude")
+          .addOption("jev", "Jev, then Claude when unsure")
+          .setValue(s.marker).onChange(async (v) => { s.marker = v as "claude" | "jev"; await save(); this.display(); }));
+
+      if (s.marker === "jev") {
+        new Setting(containerEl).setName("TypeSafe API key").setDesc("Key for Jev, from console.typesafe.ai/keys.").addText(t => {
+          t.inputEl.type = "password";
+          t.setPlaceholder("TypeSafe key").setValue(s.typesafeApiKey).onChange(async (v) => { s.typesafeApiKey = v.trim(); await save(); });
+        });
+      }
     }
 
     // ─── Experimental ───────────────────────────────────────
@@ -356,67 +370,17 @@ export class IrisCardsSettingTab extends PluginSettingTab {
     };
     renderStatus();
 
-    let abortController: AbortController | null = null;
-
-    const setting = new Setting(containerEl)
-      .setName("Optimize FSRS weights")
-      .setDesc(`Fit per-user FSRS weights from your review log via CMA-ES. Needs ≥${FSRS_MIN_SAMPLES} reviews after a card's first.`);
-
-    setting.addButton(b => {
-      b.setButtonText("Optimize")
-        .onClick(async () => {
-          if (abortController) {
-            abortController.abort();
-            return;
-          }
-          const cards = collectCardLogs(this.plugin.app, s.cardsFolder);
-          const samples = countSamples(cards);
-          if (samples < FSRS_MIN_SAMPLES) {
-            new Notice(`Not enough review data: ${samples}/${FSRS_MIN_SAMPLES} samples.`);
-            return;
-          }
-          abortController = new AbortController();
-          b.setButtonText("Stop");
-          new Notice(`Fitting on ${samples} samples — this may take a minute.`);
-          try {
-            const result = await optimizeFSRS(cards, {
-              signal: abortController.signal,
-              onProgress: (gen, bestF) => {
-                b.setButtonText(`Stop (gen ${gen}, loss ${bestF.toFixed(5)})`);
-              },
-            });
-            if (result.stopped === "aborted") {
-              new Notice("Optimization aborted.");
-              return;
-            }
-            s.fsrsWeights = result.weights;
-            s.fsrsFitLoss = result.loss;
-            s.fsrsFitBaselineLoss = result.baselineLoss;
-            s.fsrsFitDate = new Date().toISOString();
-            s.fsrsFitSamples = result.samples;
-            await save();
-            setFSRSWeights(result.weights);
-            this.plugin.updateBadge();
-            new Notice(`Fit complete — loss ${result.loss.toFixed(5)} vs baseline ${result.baselineLoss.toFixed(5)}.`);
-            renderStatus();
-          } catch (e) {
-            console.error("[iris-cards] FSRS optimize failed", e);
-            new Notice("FSRS optimization failed — see console.");
-          } finally {
-            abortController = null;
-            b.setButtonText("Optimize");
-          }
-        });
-    });
-
     new Setting(containerEl)
       .setName("Auto-optimize")
       .setDesc(`Re-fit weights automatically on startup once ${FSRS_AUTO_REFIT_NEW_SAMPLES} new reviews accumulate since the last fit.`)
       .addToggle(t =>
         t.setValue(s.fsrsAutoOptimize).onChange(async (v) => { s.fsrsAutoOptimize = v; await save(); }));
 
-    setting.addButton(b => {
-      b.setButtonText("Reset to defaults")
+    new Setting(containerEl)
+      .setName("Fitted weights")
+      .setDesc("Go back to the built-in FSRS weights. If Auto-optimize is on, it fits new ones the next time Obsidian starts.")
+      .addButton(b => b
+        .setButtonText("Reset to defaults")
         .onClick(async () => {
           s.fsrsWeights = null;
           s.fsrsFitLoss = null;
@@ -427,7 +391,6 @@ export class IrisCardsSettingTab extends PluginSettingTab {
           setFSRSWeights(null);
           this.plugin.updateBadge();
           renderStatus();
-        });
-    });
+        }));
   }
 }

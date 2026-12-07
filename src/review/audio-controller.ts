@@ -41,7 +41,7 @@ function downsampleFloat(input: Float32Array, srcRate: number, dstRate: number):
   return out;
 }
 import { normalizeAnswer } from "../utils/text";
-import { aiEnabled } from "../ai";
+import { markingAvailable } from "../ai";
 import { markAnswer } from "../generators/qa";
 import { playFeedbackSound } from "./feedback-sound";
 
@@ -726,10 +726,10 @@ export class AudioReviewController {
     // answer is wrong. aiEnabled covers backend availability (local key OR
     // relay); markAnswer routes through the relay when mounted, so an empty
     // local key must not disable marking.
-    if (!aiEnabled(this.plugin)) {
+    if (!markingAvailable(this.plugin)) {
       // No AI backend means every non-verbatim spoken answer would be silently
       // marked wrong. Stop the review (the view's catch surfaces it) instead.
-      throw new Error("AI marking unavailable — enable AI features and configure an API key or the Iris Router.");
+      throw new Error("AI marking unavailable — enable AI features and configure an API key, the Iris Router, or Jev.");
     }
     const apiKey = this.plugin.settings.anthropicApiKey;
     // The audio flow has no UI to surface a marking error, so a failure

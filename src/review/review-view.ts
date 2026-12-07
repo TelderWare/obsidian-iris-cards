@@ -723,6 +723,13 @@ export class ReviewView extends ItemView {
       card.createEl("p", { text: `The folder "${folderPath}" doesn't contain any cards.` });
     } else if (this.reviewScope?.runThrough) {
       card.createEl("p", { text: `Finished every card from ${this.reviewScope.label}.` });
+      const scope = this.reviewScope;
+      const more = card.createEl("button", { cls: "mod-cta", text: "Keep practising" });
+      more.addEventListener("click", () => {
+        // Same cards, shuffled and endless, until the learner stops.
+        this.infiniteMode = true;
+        void this.setScope({ kind: scope.kind, value: scope.value, label: scope.label });
+      });
       this.scrollToCenter(card);
       // A run-through is one pass. Polling would refill the queue with the
       // same cards and start it over.
@@ -936,19 +943,14 @@ export class ReviewView extends ItemView {
     const active = variants.filter(v => !v.suspended && !v.rephrase);
     const variant = this.commitVariantFor(cardFile, active);
     if (!variant) {
-      // The AI can't write a card for an image, so that's left to you, the same
-      // as any fact with AI off.
+      // Still no cards after the writer's turn — an image, a fact it declined
+      // or one kept for hand-writing, or a failed call: you write the card,
+      // the same as with AI off, rather than the fact silently never coming up.
       if (active.length === 0) {
-        let parsedBody = "";
-        try {
-          parsedBody = (await getParsedCached(this.app, cardFile)).body;
-        } catch { /* unreadable card — handled as skipped below */ }
-        if (factImagePath(parsedBody)) {
-          await this.renderAuthorCard(cardFile);
-          return;
-        }
+        await this.renderAuthorCard(cardFile);
+        return;
       }
-      // No usable variants (generation failed with no fallback, or all suspended) — skip this card
+      // Has reviewable cards, just none of the filtered types — skip it.
       this.dueCards.shift();
       this.clearCommit(cardFile.path);
       await this.showNextCard();
@@ -1178,7 +1180,7 @@ export class ReviewView extends ItemView {
     // cramming gains little stability while the extra data still sharpens it.
     if (!this.peekedAnswer) {
       try {
-        await this.plugin.cardStore.recordReview(file, correct, questionShown, userAnswer, elapsedMs, gapTerm, grade, this.plugin.settings.cardsFolder, this.plugin.settings.desiredRetention, this.plugin.settings.scheduler);
+        await this.plugin.cardStore.recordReview(file, correct, questionShown, userAnswer, elapsedMs, gapTerm, grade, this.plugin.settings.cardsFolder, this.plugin.settings.desiredRetention);
         this.reviewedKeys.add(file.path);
         for (const other of this.plugin.reviewViews) {
           if (other !== this) other.handleExternalRate(file);

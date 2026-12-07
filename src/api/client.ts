@@ -24,9 +24,6 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_RETRIES = 2;
 const INITIAL_BACKOFF_MS = 1_000;
 
-export const TITLE_HINT =
-  " The input may start with a parenthetical like (Context: Note Title, Section, Subsection) identifying the source topic and its heading hierarchy. Only reference this context in your output when the fact itself lacks enough context to be unambiguous — do not gratuitously name-drop it.";
-
 function apiHeaders(apiKey: string) {
   return {
     "Content-Type": "application/json",
@@ -82,36 +79,36 @@ async function apiRequest(apiKey: string, body: object, relayPriority?: number):
   throw lastError || new Error("All retries exhausted");
 }
 
-/** Call Claude with a tool and return the tool_use input block. */
+/** Structured outputs need every object closed to extra keys. */
+function closeObjects(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(closeObjects);
+  if (!schema || typeof schema !== "object") return schema;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(schema)) out[k] = closeObjects(v);
+  if (out.type === "object") out.additionalProperties = false;
+  return out;
+}
+
+/**
+ * Ask Claude for a JSON answer shaped by `tool`'s input schema, and return it.
+ * Uses structured outputs rather than a forced tool call: the 5.5 models
+ * reject forced tool_choice, and they think before answering, so max_tokens
+ * leaves room for that on top of the answer itself.
+ */
 export async function callClaudeTool<T>(
   apiKey: string, model: string, system: string,
   content: string | unknown[], tool: object, maxTokens: number,
-  temperature?: number,
 ): Promise<T> {
-  const toolName = (tool as { name: string }).name;
+  const schema = closeObjects((tool as { input_schema: object }).input_schema);
   const body: Record<string, unknown> = {
-    model, max_tokens: maxTokens, system,
+    model, max_tokens: maxTokens + 8000, system,
     messages: [{ role: "user", content }],
-    tools: [tool],
-    tool_choice: { type: "tool", name: toolName },
+    output_config: { format: { type: "json_schema", schema }, effort: "low" },
   };
-  if (temperature !== undefined) body.temperature = temperature;
   const json = await apiRequest(apiKey, body);
-  const block = (json?.content as { type: string; input?: T }[] | undefined)?.find(
-    (b) => b.type === "tool_use",
-  );
-  if (!block?.input) throw new Error("No tool response from Claude.");
-  return block.input;
-}
-
-/** Call Claude and return the text response. */
-export async function callClaudeText(
-  apiKey: string, model: string, system: string,
-  content: string, maxTokens: number,
-): Promise<string> {
-  const json = await apiRequest(apiKey, {
-    model, max_tokens: maxTokens, system,
-    messages: [{ role: "user", content }],
-  });
-  return (json?.content as { text?: string }[] | undefined)?.[0]?.text ?? "";
+  if (json?.stop_reason === "refusal") throw new Error("Claude declined to answer.");
+  const text = (json?.content as { type: string; text?: string }[] | undefined)
+    ?.find((b) => b.type === "text")?.text;
+  if (!text) throw new Error("No answer from Claude.");
+  return JSON.parse(text) as T;
 }

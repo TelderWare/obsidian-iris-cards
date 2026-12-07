@@ -75,7 +75,7 @@ export async function suggestOcclusions(
   ];
 
   const r = await callClaudeTool<{ regions: OcclusionRegion[] }>(
-    apiKey, model, SYSTEM_PROMPT, content, TOOL, 2000, 0,
+    apiKey, model, SYSTEM_PROMPT, content, TOOL, 2000,
   );
   return (r.regions ?? [])
     .map(reg => ({

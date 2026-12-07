@@ -3,8 +3,10 @@ import { Platform } from "obsidian";
 export function stripMarkdown(text: string): string {
   // Protect math spans ($$...$$ and $...$) — their _ and * are LaTeX
   // subscripts/operators, not Markdown emphasis, and must survive stripping.
+  // Embeds (![[img.png|70]], ![alt](url)) too: the size after the pipe isn't
+  // display text, and underscores in file names aren't emphasis.
   const math: string[] = [];
-  const guarded = text.replace(/\$\$[\s\S]+?\$\$|\$[^$\n]+?\$/g, (m) => {
+  const guarded = text.replace(/!\[\[[^\]\n]+\]\]|!\[[^\]\n]*\]\([^)\n]+\)|\$\$[\s\S]+?\$\$|\$[^$\n]+?\$/g, (m) => {
     math.push(m);
     return `\x00${math.length - 1}\x00`;
   });
