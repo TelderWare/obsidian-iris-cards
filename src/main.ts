@@ -20,6 +20,7 @@ import { PregenManager } from "./commands/pregeneration";
 import { makeFlashcard, createImageOcclusionCard, createCardManually } from "./commands/note-creation";
 import { checkAndRepairDueDates } from "./commands/due-date-audit";
 import { groupCards } from "./commands/group-cards";
+import { openStyleNote } from "./agent/style";
 import { buildIrisCardsHomepageWidgets } from "./widgets/homepage-widget";
 import { syncFlashcardTask } from "./tasks-bridge";
 
@@ -114,6 +115,12 @@ export default class IrisCardsPlugin extends Plugin {
       id: "create-card-manually",
       name: "Create card manually",
       callback: () => createCardManually(this),
+    });
+
+    this.addCommand({
+      id: "open-card-style",
+      name: "Open card style note",
+      callback: () => void openStyleNote(this),
     });
 
     this.addCommand({

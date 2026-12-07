@@ -32,7 +32,8 @@ import { ImageSuggestModal } from "../widgets/image-suggest";
  *   - Switching type never loses work — each type's fields persist behind the
  *     picker for the life of the form.
  *   - Textareas grow with their content; list-like types (Match, Multi-step)
- *     grow a fresh row as soon as the last one is touched — no add buttons.
+ *     grow a fresh row as soon as the last one is touched. Multi-sided is the
+ *     exception: an extra side is a deliberate choice, so it has "Add side".
  *   - Pasting an image into any field saves it to the vault's attachment
  *     folder and inserts the embed link.
  *   - Image Occlusion has no text fields: it picks a vault image and hands off
@@ -114,7 +115,7 @@ export function editableTypeId(variant: QAVariant): string | null {
     switch (variant.exerciseType) {
       case "Q&A": return "qa";
       case "Cloze": return "cloze";
-      case "Pairs": return decodePairs(variant.question).fields.length === 2 ? "pairs" : null;
+      case "Pairs": decodePairs(variant.question); return "pairs";
       case "True/False": return decodeTFPair(variant.question) ? "tf" : null;
       case "Multiple Choice": return decodeMC(variant.question, variant.answer).options.length >= 2 ? "mc" : null;
       case "Rank": decodeRank(variant.question, variant.answer); return "order";
@@ -289,28 +290,67 @@ const TYPE_DEFS: AuthorTypeDef[] = [
   },
   {
     id: "pairs",
-    label: "Double-sided",
+    label: "Multi-sided",
     build(fields, initial) {
-      // Just a front and a back. Side names from older or generated cards
-      // aren't shown, but are kept on save so their review prompts don't change.
-      const front = addTextArea(fields, "Front");
-      const back = addTextArea(fields, "Back");
-      let names = ["", ""];
+      // A front and a back, plus any sides added with "Add side". Side names
+      // from tables or older cards aren't editable here, but show as the
+      // placeholder and are kept on save so their review prompts don't change.
+      const listEl = fields.createDiv({ cls: "iris-author-sides" });
+      const sides: { ta: HTMLTextAreaElement; name: string; row: HTMLElement }[] = [];
+
+      const placeholder = (i: number, name: string) =>
+        name || (i === 0 ? "Front" : i === 1 ? "Back" : `Side ${i + 1}`);
+      const relabel = () => sides.forEach((s, i) => {
+        s.ta.placeholder = placeholder(i, s.name);
+        s.ta.setAttr("aria-label", placeholder(i, s.name));
+      });
+
+      const addSide = (name = "", content = "") => {
+        const row = listEl.createDiv({ cls: "iris-author-side-row" });
+        const ta = addTextArea(row, placeholder(sides.length, name));
+        ta.value = content;
+        const side = { ta, name, row };
+        sides.push(side);
+        // The first two sides are the card; only extra ones can go.
+        if (sides.length > 2) {
+          const remove = row.createEl("button", { cls: "iris-author-side-remove", text: "×" });
+          remove.setAttr("aria-label", "Remove side");
+          remove.addEventListener("click", () => {
+            const i = sides.indexOf(side);
+            sides.splice(i, 1);
+            row.remove();
+            relabel();
+            (sides[i] ?? sides[i - 1])?.ta.focus();
+          });
+        }
+        return ta;
+      };
+
+      let prefilled = false;
       if (initial) {
         try {
-          const [f, b] = decodePairs(initial.question).fields;
-          front.value = f.content;
-          back.value = b.content;
-          names = [f.name, b.name];
+          for (const f of decodePairs(initial.question).fields) addSide(f.name, f.content);
+          prefilled = true;
         } catch { /* vetted by editableTypeId; fall through to empty fields */ }
       }
+      if (!prefilled) { addSide(); addSide(); }
+
+      const addBtn = fields.createEl("button", { cls: "iris-author-add-side", text: "+ Add side" });
+      addBtn.addEventListener("click", () => {
+        const ta = addSide();
+        autoGrow(ta);
+        ta.focus();
+      });
+
       return () => {
-        const sides = [front.value.trim(), back.value.trim()];
-        if (!sides[0] || !sides[1]) return "Both sides need some text.";
-        const e = encodePairs(sides.map((content, i) => ({ name: names[i], content })));
+        const filled = sides
+          .map(s => ({ name: s.name, content: s.ta.value.trim() }))
+          .filter(s => s.content);
+        if (filled.length < 2) return "At least two sides need some text.";
+        const e = encodePairs(filled);
         return {
           variant: mkVariant("Pairs", e.question, e.answer),
-          factText: sides.join("\n"),
+          factText: filled.map(s => s.name ? `${s.name}: ${s.content}` : s.content).join("\n"),
         };
       };
     },

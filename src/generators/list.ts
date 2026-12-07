@@ -1,41 +1,10 @@
-import { callClaudeTool, getRelay, TITLE_HINT } from "../api/client";
+import { callClaudeTool, getRelay } from "../api/client";
 import { type MarkResult, marked, markFailed } from "../types/marking";
 import { normalizeAnswer } from "../utils/text";
-
-const LIST_PROMPT =
-  "You are an exercise generator. Given a fact that contains an enumerable set of items (members, components, types, examples, parts), generate a free-recall list question. Output a `prompt` (a clear question or imperative, e.g. 'What are the four humours?' or 'Name the steps of mitosis.') and `items` (the correct items, each a short standalone phrase). Items will be matched unordered, so do not depend on sequence. Each item must stand on its own — never use anaphoric references like 'the previous one'. Do not leak any item through the prompt." + TITLE_HINT;
-
-const LIST_TOOL = {
-  name: "list_recall",
-  description: "Return a list-recall question with its correct items.",
-  input_schema: {
-    type: "object" as const,
-    properties: {
-      prompt: { type: "string" as const, description: "Question asking for the list" },
-      items: {
-        type: "array" as const,
-        items: { type: "string" as const },
-        description: "Correct items, each a short standalone phrase. Order does not matter.",
-      },
-    },
-    required: ["prompt", "items"],
-  },
-};
 
 export interface ListResult {
   prompt: string;
   items: string[];
-}
-
-export async function generateList(
-  content: string,
-  apiKey: string,
-  model: string,
-): Promise<ListResult> {
-  const r = await callClaudeTool<ListResult>(
-    apiKey, model, LIST_PROMPT, content, LIST_TOOL, 400,
-  );
-  return { prompt: r.prompt ?? "", items: r.items ?? [] };
 }
 
 /** Encode a List into Q/A storage. Q = prompt, A = JSON array of items. */

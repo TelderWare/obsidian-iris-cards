@@ -5,9 +5,16 @@ import { ImageOcclusionEditor } from "../widgets/image-occlusion-editor";
 import { ImageSuggestModal, IMAGE_EXTS } from "../widgets/image-suggest";
 import { encodeImageOcclusion, extractImagePath, type OcclusionRegion } from "../types/image-occlusion";
 import { buildQABlock, parseQABlock } from "../types/qa-block";
-import { buildCardAuthorForm, type AuthoredCard } from "../review/card-author";
+import { buildCardAuthorForm, CardEditModal, type AuthoredCard } from "../review/card-author";
 import { getGroupOrders, getParentNoteName } from "../scheduler";
-import { tableToCards, type TableCard, type TableCardsResult } from "./table-cards";
+import { inferColumnRoles, parseMarkdownTable } from "./table-cards";
+import { previewCapture, type CaptureSource, type PlannedCard } from "./capture-preview";
+import type { QAVariant } from "../types/exercises";
+import { aiEnabled } from "../ai";
+import { writeCardsFor } from "../agent/run";
+import { saveAgentCards, contextLineOf, AI_CARDS_KEY } from "../agent/save-cards";
+import { recordFeedback } from "../agent/style";
+import type { AgentResult } from "../agent/card-agent";
 
 /** How many card links a toast lists before summarising the rest. */
 const NOTICE_MAX_LINKS = 5;
@@ -16,7 +23,12 @@ const NOTICE_MAX_LINKS = 5;
  * Toast about captured cards, with a link to each card file. Card files are
  * named by timestamp, so each link reads as the start of the card's own text.
  */
-function notifyCards(plugin: IrisCardsPlugin, message: string, cards: { file: TFile; text: string }[]): void {
+function notifyCards(
+  plugin: IrisCardsPlugin,
+  message: string,
+  cards: { file: TFile; text: string }[],
+  action?: { label: string; onClick: () => void },
+): void {
   const notice = new Notice(message, 8000);
   for (const card of cards.slice(0, NOTICE_MAX_LINKS)) {
     const label = card.text.split("\n").map(l => l.trim()).find(Boolean) ?? card.file.basename;
@@ -35,6 +47,37 @@ function notifyCards(plugin: IrisCardsPlugin, message: string, cards: { file: TF
   if (cards.length > NOTICE_MAX_LINKS) {
     notice.messageEl.createDiv({ cls: "iris-notice-more", text: `and ${cards.length - NOTICE_MAX_LINKS} more` });
   }
+  if (action) {
+    const btn = notice.messageEl.createEl("button", { cls: "iris-notice-action", text: action.label });
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      notice.hide();
+      action.onClick();
+    });
+  }
+}
+
+/**
+ * Reopen a just-saved card's variant in the authoring form, so a typo in a
+ * quick capture is fixed in the form rather than in the card's encoded lines.
+ */
+function editSavedCard(plugin: IrisCardsPlugin, file: TFile, variant: QAVariant): void {
+  new CardEditModal(plugin.app, plugin, variant, async (authored) => {
+    await plugin.cardStore.updateVariants(file, (vs, eligible) => {
+      const idx = vs.findIndex(v => v.question === variant.question && v.exerciseType === variant.exerciseType);
+      const content = {
+        exerciseType: authored.variant.exerciseType,
+        question: authored.variant.question,
+        answer: authored.variant.answer,
+      };
+      if (idx === -1) vs.push(authored.variant);
+      else vs[idx] = { ...vs[idx], ...content };
+      // Still hand-authored: Eligible follows the type, so pregeneration keeps
+      // treating the card as fully covered.
+      eligible.splice(0, eligible.length, authored.variant.exerciseType);
+    });
+    plugin.qaCache.delete(file.path);
+  }).open();
 }
 
 function buildContextLine(plugin: IrisCardsPlugin, sourceFile: TFile, editor: Editor): string {
@@ -61,82 +104,6 @@ function buildContextLine(plugin: IrisCardsPlugin, sourceFile: TFile, editor: Ed
   }
 
   return `(Context: ${parts.join(", ")})`;
-}
-
-/**
- * Asks what a bulk capture's group should be called — the name carries the
- * meaning, so it comes from the user, never inferred. Autocompletes from
- * existing group names so new facts can join a group. Resolves to null
- * (capture ungrouped) on "Don't group", empty input, or Esc.
- */
-class GroupNameModal extends Modal {
-  private done = false;
-
-  constructor(
-    app: IrisCardsPlugin["app"],
-    private factCount: number,
-    private existingGroups: string[],
-    private onDone: (name: string | null) => void,
-  ) {
-    super(app);
-  }
-
-  onOpen(): void {
-    const { contentEl } = this;
-    contentEl.empty();
-    contentEl.addClass("iris-group-name-modal");
-    this.setTitle("Group these facts?");
-    contentEl.createEl("p", {
-      cls: "iris-group-name-desc",
-      text: `${this.factCount} ${this.factCount === 1 ? "fact" : "facts"}. Grouped facts are introduced one at a time — you start each next one when you're ready.`,
-    });
-
-    const input = contentEl.createEl("input", {
-      type: "text",
-      cls: "iris-group-name-input",
-      attr: { placeholder: "Group name", list: "iris-group-name-options" },
-    });
-    const options = contentEl.createEl("datalist", { attr: { id: "iris-group-name-options" } });
-    for (const name of this.existingGroups) options.createEl("option", { attr: { value: name } });
-
-    const finish = (name: string | null) => {
-      if (this.done) return;
-      this.done = true;
-      this.onDone(name);
-      this.close();
-    };
-
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        finish(input.value.trim() || null);
-      }
-    });
-
-    const buttons = contentEl.createDiv({ cls: "iris-group-name-buttons" });
-    const skipBtn = buttons.createEl("button", { text: "Don't group" });
-    skipBtn.addEventListener("click", () => finish(null));
-    const groupBtn = buttons.createEl("button", { cls: "mod-cta", text: "Group" });
-    groupBtn.addEventListener("click", () => finish(input.value.trim() || null));
-
-    window.setTimeout(() => input.focus(), 0);
-  }
-
-  onClose(): void {
-    // Esc (or clicking away) still saves the facts — just ungrouped.
-    if (!this.done) {
-      this.done = true;
-      this.onDone(null);
-    }
-    this.contentEl.empty();
-  }
-}
-
-function askGroupName(plugin: IrisCardsPlugin, factCount: number): Promise<string | null> {
-  const existing = [...getGroupOrders(plugin.app, plugin.settings.cardsFolder.trim() || "Iris Cards").keys()].sort();
-  return new Promise((resolve) => {
-    new GroupNameModal(plugin.app, factCount, existing, resolve).open();
-  });
 }
 
 // Detect multiple structured fact lines — each non-empty line must match the same separator.
@@ -268,18 +235,18 @@ function prepareCapture(
   }
 
   const selection = stripMarkdown(rawSelection);
-  return () => captureSelection(plugin, selection, contextLine, cardsFolder, sourceFile, source);
+  return () => captureSelection(plugin, rawSelection, selection, contextLine, cardsFolder, sourceFile, source);
 }
 
 async function captureSelection(
   plugin: IrisCardsPlugin,
+  rawSelection: string,
   selection: string,
   contextLine: string,
   cardsFolder: string,
   sourceFile: TFile | null,
   source: { file: TFile; module?: string; date?: string } | undefined,
 ): Promise<void> {
-  const apiKey = plugin.settings.anthropicApiKey;
   const cardBody = contextLine ? `${contextLine}\n\n${selection}` : selection;
   const captured = await capturedFacts(plugin, cardsFolder, sourceFile);
 
@@ -313,142 +280,179 @@ async function captureSelection(
       plugin.app.metadataCache.offref(ref);
       plugin.updateBadge();
     });
-    notifyCards(plugin, "Card saved.", [{ file: newFile, text: shortcut.question }]);
+    notifyCards(plugin, "Card saved.", [{ file: newFile, text: shortcut.question }],
+      { label: "Edit", onClick: () => editSavedCard(plugin, newFile, variant) });
     return;
   }
 
-  // A Markdown table → finished cards, no LLM. Checked before bulk facts:
-  // a table's `|:---|` separator row would pass for a "term: definition" line.
-  const table = tableToCards(selection);
-  if (table) {
-    await captureTable(plugin, table, contextLine, cardsFolder, source, captured);
-    return;
-  }
-
-  // Bulk facts: multiple "term: definition" lines → one card per line. The
-  // user names the group (or declines). In a group, only the first fact
-  // starts reviewable; the rest wait to be started one at a time, so
-  // confusable facts aren't learned simultaneously. Naming an existing group
-  // appends to it (new facts queue behind its current members).
-  const lines = parseBulkFacts(selection);
-  if (lines) {
-    // Only the new lines become cards, so re-capturing a list that has grown
-    // adds just what's new.
-    const seen = new Set<string>();
-    const facts: string[] = [];
-    const repeats: { file: TFile; text: string }[] = [];
-    for (const line of lines) {
-      const key = factKey(line);
-      const found = captured.get(key);
-      if (found) repeats.push({ file: found, text: line });
-      else if (!seen.has(key)) facts.push(line);
-      seen.add(key);
-    }
-    if (facts.length === 0) {
-      notifyCards(plugin, "All of these are already cards, so none were saved again.", repeats);
+  // A Markdown table, or several "term: definition" lines, would make many
+  // cards from one guess about the selection's shape — so they're shown first.
+  // The preview lists every card (each can be dropped), lets a table's column
+  // roles be changed, takes the group name, and can fall back to keeping the
+  // selection as one card. A table is checked first: its `|:---|` separator
+  // row would pass for a "term: definition" line.
+  const table = parseMarkdownTable(rawSelection);
+  const lines = table ? null : parseBulkFacts(selection);
+  if (table || lines) {
+    const kind: CaptureSource["kind"] = table ? "table" : "list";
+    const result = await previewCapture(plugin.app, {
+      source: table ? { kind: "table", table, roles: inferColumnRoles(table) } : { kind: "list", facts: lines! },
+      lookup: (text) => {
+        const key = factKey(text);
+        return { key, existing: captured.get(key) };
+      },
+      existingGroups: [...getGroupOrders(plugin.app, cardsFolder).keys()].sort(),
+    });
+    if (!result) return;
+    if (result.mode === "cards") {
+      await saveCards(plugin, kind, result.cards, result.group, contextLine, cardsFolder, source);
       return;
     }
-    const groupName = await askGroupName(plugin, facts.length);
-    const priorOrders = groupName ? getGroupOrders(plugin.app, cardsFolder) : null;
-    const startOrder = priorOrders?.get(groupName!) ?? 0;
-    let order = startOrder;
-    const saved: { file: TFile; text: string }[] = [];
-    for (const fact of facts) {
-      order++;
-      const factBody = contextLine ? `${contextLine}\n\n${fact}` : fact;
-      const group = groupName ? { name: groupName, order, waiting: order > 1 } : undefined;
-      const factFile = await plugin.cardStore.createCard(cardsFolder, factBody, source, group);
-      saved.push({ file: factFile, text: fact });
-      // Waiting facts get their variants generated when they're started
-      // (pregenerateAll covers newly due cards) — no API spend up front.
-      const reviewableNow = !group || !group.waiting;
-      if (reviewableNow && (apiKey || (plugin.app as any).irisRelay)) plugin.pregen.pregenerateQA(factFile, apiKey);
-    }
-    const ref = plugin.app.metadataCache.on("resolved", () => {
-      plugin.app.metadataCache.offref(ref);
-      plugin.updateBadge();
-    });
-    const count = `${facts.length} card${facts.length === 1 ? "" : "s"}`;
-    const skipped = repeats.length > 0 ? ` ${repeats.length} already existed.` : "";
-    notifyCards(plugin, (groupName
-      ? `${count} saved to "${groupName}", introduced one at a time.`
-      : `${count} saved.`) + skipped, saved);
+    // "Save as one card instead" → the plain path below.
+  }
+
+  // One fact. With AI on, the card writer drafts its cards now and they're
+  // shown in the preview before anything is saved; without AI, the fact is
+  // saved and its cards are written by hand in review.
+  if (aiEnabled(plugin)) {
+    await captureWithAgent(plugin, cardBody, selection, cardsFolder, sourceFile, source);
     return;
   }
 
   const newFile = await plugin.cardStore.createCard(cardsFolder, cardBody, source);
-
-  if (apiKey || (plugin.app as any).irisRelay) plugin.pregen.pregenerateQA(newFile, apiKey);
-
-  const ref = plugin.app.metadataCache.on("resolved", () => {
-    plugin.app.metadataCache.offref(ref);
-    plugin.updateBadge();
-  });
+  refreshBadgeWhenIndexed(plugin);
   notifyCards(plugin, "Card saved.", [{ file: newFile, text: selection }]);
 }
 
 /**
- * Save the cards a table produced. Like bulk facts, they can be grouped so
- * confusable rows are introduced one at a time, and cards already made from
- * this note are skipped, so re-capturing a table that has grown adds only
- * what's new.
+ * Run the card writer on one fact and preview what it wrote. The toast shows
+ * its progress; the preview lets cards be dropped, retried with a note, or the
+ * fact kept with no cards. Closing the preview saves nothing. If the writer
+ * fails outright, the fact is saved anyway so the capture isn't lost — the
+ * background writer picks it up later.
  */
-async function captureTable(
+async function captureWithAgent(
   plugin: IrisCardsPlugin,
-  table: TableCardsResult,
+  cardBody: string,
+  selection: string,
+  cardsFolder: string,
+  sourceFile: TFile | null,
+  source: { file: TFile; module?: string; date?: string } | undefined,
+): Promise<void> {
+  const progress = new Notice("Writing cards…", 0);
+  let result: AgentResult;
+  try {
+    result = await writeCardsFor(plugin, {
+      fact: cardBody, mode: "capture", sourceFile,
+      onProgress: (t) => progress.setMessage(t),
+      relayPriority: 1,
+    });
+  } catch (err) {
+    progress.hide();
+    console.error("[Iris] card writer failed", err);
+    const file = await plugin.cardStore.createCard(cardsFolder, cardBody, source);
+    refreshBadgeWhenIndexed(plugin);
+    notifyCards(plugin, `Fact saved, but the card writer failed (${(err as Error).message}). It will try again later.`, [{ file, text: selection }]);
+    return;
+  }
+  progress.hide();
+
+  const choice = await previewCapture(plugin.app, {
+    source: {
+      kind: "agent",
+      fact: cardBody,
+      result,
+      retry: (note, previous) => writeCardsFor(plugin, {
+        fact: cardBody, mode: "capture", sourceFile, retry: { note, previous }, relayPriority: 1,
+      }),
+    },
+    lookup: (text) => ({ key: text }),
+    existingGroups: [],
+  });
+  if (!choice || (choice.mode !== "agent" && choice.mode !== "fact-only")) return;
+
+  void recordFeedback(plugin, [
+    ...choice.rejected.map(c => ({ kind: "rejected" as const, type: c.variant.exerciseType, before: c.label })),
+    ...choice.notes.map(note => ({ kind: "retry-note" as const, note })),
+  ]);
+
+  const file = await plugin.cardStore.createCard(cardsFolder, cardBody, source);
+  if (choice.mode === "fact-only") {
+    // Kept out of the background writer: its cards are to be written by hand.
+    await plugin.app.fileManager.processFrontMatter(file, (fm) => { fm[AI_CARDS_KEY] = "off"; });
+    refreshBadgeWhenIndexed(plugin);
+    notifyCards(plugin, "Fact saved. Write its cards when it comes up in review.", [{ file, text: selection }]);
+    return;
+  }
+  const files = await saveAgentCards(plugin, file, choice.kept, contextLineOf(cardBody), source);
+  refreshBadgeWhenIndexed(plugin);
+  const n = choice.kept.length;
+  notifyCards(plugin, `${n} card${n === 1 ? "" : "s"} saved${files.length > 1 ? `, split into ${files.length} facts` : ""}.`,
+    files.map(f => ({ file: f.file, text: f.unit })));
+}
+
+/**
+ * Write the cards the capture preview kept.
+ *
+ * In a group, list facts start one at a time so confusable ones aren't learned
+ * together: a new group's first fact is reviewable now and the rest wait;
+ * joining an existing group queues them all behind its current members. A
+ * table's cards never wait — a table makes several cards per row, and starting
+ * them one at a time would leave just the first reviewable.
+ *
+ * Cards with a finished variant (table cards) have Eligible locked to their
+ * own type, so pregeneration sees them as fully covered and never spends the
+ * API on them. Plain facts get their variants generated once reviewable.
+ */
+async function saveCards(
+  plugin: IrisCardsPlugin,
+  kind: CaptureSource["kind"],
+  cards: PlannedCard[],
+  groupName: string | null,
   contextLine: string,
   cardsFolder: string,
   source: { file: TFile; module?: string; date?: string } | undefined,
-  captured: Map<string, TFile>,
 ): Promise<void> {
-  if (table.cards.length === 0) {
-    new Notice(table.identifying.length === 0
-      ? "No cards made: no column has a different value in every row, so nothing identifies a row."
-      : "No cards made: no row has two identifying values, or anything to say about one.");
-    return;
-  }
-
-  const seen = new Set<string>();
-  const fresh: TableCard[] = [];
-  const repeats: { file: TFile; text: string }[] = [];
-  for (const card of table.cards) {
-    const key = factKey(card.factText);
-    const found = captured.get(key);
-    if (found) repeats.push({ file: found, text: card.factText });
-    else if (!seen.has(key)) fresh.push(card);
-    seen.add(key);
-  }
-  if (fresh.length === 0) {
-    notifyCards(plugin, "All of these are already cards, so none were saved again.", repeats);
-    return;
-  }
-
-  const groupName = await askGroupName(plugin, fresh.length);
+  const apiKey = plugin.settings.anthropicApiKey;
+  const canGenerate = aiEnabled(plugin);
   let order = groupName ? (getGroupOrders(plugin.app, cardsFolder).get(groupName) ?? 0) : 0;
+  let waiting = 0;
   const saved: { file: TFile; text: string }[] = [];
-  for (const card of fresh) {
+  for (const card of cards) {
     order++;
-    const body = contextLine ? `${contextLine}\n\n${card.factText}` : card.factText;
-    const group = groupName ? { name: groupName, order, waiting: order > 1 } : undefined;
+    const body = contextLine ? `${contextLine}
+
+${card.factText}` : card.factText;
+    const group = groupName ? { name: groupName, order, waiting: kind === "list" && order > 1 } : undefined;
+    if (group?.waiting) waiting++;
     const file = await plugin.cardStore.createCard(cardsFolder, body, source, group);
-    // Eligible is locked to the card's own type, so pregeneration sees it as
-    // fully covered and never spends the API on it.
-    await plugin.app.vault.process(file, (content) => content + buildQABlock([card.variant], card.eligible));
-    plugin.qaCache.delete(file.path);
+    if (card.variant) {
+      await plugin.app.vault.process(file, (content) => content + buildQABlock([card.variant!], card.eligible ?? [card.variant!.exerciseType]));
+      plugin.qaCache.delete(file.path);
+    } else if (!group?.waiting && canGenerate) {
+      // Waiting facts get their variants when they're started (pregenerateAll
+      // covers newly due cards) — no API spend up front.
+      plugin.pregen.pregenerateQA(file, apiKey);
+    }
     saved.push({ file, text: card.factText });
   }
 
+  refreshBadgeWhenIndexed(plugin);
+  const count = `${cards.length} card${cards.length === 1 ? "" : "s"}`;
+  const message = !groupName
+    ? `${count} saved.`
+    : waiting > 0
+      ? `${count} saved to "${groupName}". ${waiting} wait${waiting === 1 ? "s" : ""} to be started one at a time.`
+      : `${count} saved to "${groupName}".`;
+  notifyCards(plugin, message, saved);
+}
+
+/** Update the ribbon badge once the new cards' metadata is indexed. */
+function refreshBadgeWhenIndexed(plugin: IrisCardsPlugin): void {
   const ref = plugin.app.metadataCache.on("resolved", () => {
     plugin.app.metadataCache.offref(ref);
     plugin.updateBadge();
   });
-  const count = `${fresh.length} card${fresh.length === 1 ? "" : "s"}`;
-  const skipped = repeats.length > 0 ? ` ${repeats.length} already existed.` : "";
-  const cols = ` Identifying: ${table.identifying.join(", ") || "none"}.`
-    + (table.describing.length > 0 ? ` Asked about: ${table.describing.join(", ")}.` : "");
-  notifyCards(plugin, (groupName
-    ? `${count} saved to "${groupName}", introduced one at a time.`
-    : `${count} saved.`) + skipped + cols, saved);
 }
 
 // ─── Image Occlusion ────────────────────────────────────────────────

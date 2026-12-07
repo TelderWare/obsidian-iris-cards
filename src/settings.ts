@@ -20,6 +20,10 @@ export interface IrisCardsSettings {
   scheduler: SchedulerAlgorithm;
   anthropicApiKey: string;
   claudeModel: string;
+  // The card-writing agent's model, and the vault note holding the learner's
+  // card-style preferences it reads on every run.
+  cardAgentModel: string;
+  cardStylePath: string;
   autoMark: boolean;
   soundFeedback: boolean;
   flashFeedback: boolean;
@@ -59,6 +63,8 @@ export const DEFAULT_SETTINGS: IrisCardsSettings = {
   scheduler: "fsrs",
   anthropicApiKey: "",
   claudeModel: "claude-sonnet-4-6",
+  cardAgentModel: "claude-opus-5-5",
+  cardStylePath: "Card style.md",
   autoMark: false,
   soundFeedback: true,
   flashFeedback: true,
@@ -172,7 +178,15 @@ export class IrisCardsSettingTab extends PluginSettingTab {
         t.setPlaceholder("sk-ant-...").setValue(s.anthropicApiKey).onChange(async (v) => { s.anthropicApiKey = v.trim(); await save(); });
       });
 
-      new Setting(containerEl).setName("Claude model").setDesc("Model used for generating review questions.").addDropdown(d =>
+      new Setting(containerEl).setName("Card writer model").setDesc("Model the card writer uses to turn captured facts into cards.").addDropdown(d =>
+        d.addOption("claude-opus-5-5", "Claude Opus 5.5")
+          .addOption("claude-sonnet-5-5", "Claude Sonnet 5.5")
+          .addOption("claude-haiku-5-5", "Claude Haiku 5.5")
+          .setValue(s.cardAgentModel).onChange(async (v) => { s.cardAgentModel = v; await save(); }));
+
+      addText("Card style note", "Vault note with your card preferences. The card writer reads it on every run and updates it from your edits and retry notes; edit it freely.", "cardStylePath", "Card style.md");
+
+      new Setting(containerEl).setName("Marking model").setDesc("Model used to mark typed answers and suggest image occlusions.").addDropdown(d =>
         d.addOption("claude-opus-4-6", "Claude Opus 4.6")
           .addOption("claude-sonnet-4-6", "Claude Sonnet 4.6")
           .addOption("claude-haiku-4-5-20251001", "Claude Haiku 4.5")

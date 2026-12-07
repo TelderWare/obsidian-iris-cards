@@ -59,7 +59,7 @@ export interface ParsedQA {
  */
 export const EXERCISE_TYPE_LABELS: Partial<Record<ExerciseType, string>> = {
   "Synonym": "Alternate name",
-  "Pairs": "Double-sided",
+  "Pairs": "Multi-sided",
 };
 
 export function exerciseTypeLabel(t: ExerciseType): string {

@@ -1,5 +1,6 @@
 import { encodePairs } from "../generators/pairs";
 import type { ExerciseType, QAVariant } from "../types/exercises";
+import { stripMarkdown } from "./utils";
 
 /**
  * Markdown table → flashcards.
@@ -10,7 +11,7 @@ import type { ExerciseType, QAVariant } from "../types/exercises";
  * describes rows rather than naming them (side-chain class, …).
  *
  * Per row:
- *   - its identifying cells become one Double-sided card, so any one of them
+ *   - its identifying cells become one Multi-sided card, so any one of them
  *     prompts for another (needs at least two filled in);
  *   - each non-identifying cell becomes a one-way Q&A card, prompted by the
  *     row's first identifying cell. It can't go the other way: "Aliphatic"
@@ -24,11 +25,15 @@ export interface TableCard {
   factText: string;
 }
 
-export interface TableCardsResult {
-  cards: TableCard[];
-  /** Header names, for the toast. */
-  identifying: string[];
-  describing: string[];
+/**
+ * What a column does: names the row (a side of the row's Multi-sided card),
+ * is asked about (a Q&A card per row), or is left out.
+ */
+export type ColumnRole = "identifying" | "describing" | "ignore";
+
+export interface ParsedTable {
+  headers: string[];
+  rows: string[][];
 }
 
 const SEPARATOR_CELL = /^:?-+:?$/;
@@ -51,17 +56,20 @@ function splitRow(line: string): string[] {
 }
 
 /** The selection as a table, or null unless the whole of it is one. */
-export function parseMarkdownTable(text: string): { headers: string[]; rows: string[][] } | null {
+export function parseMarkdownTable(text: string): ParsedTable | null {
   const lines = text.split("\n").map(l => l.trim()).filter(l => l.length > 0);
   if (lines.length < 3) return null;
   if (!lines.every(l => l.includes("|"))) return null;
   const sep = splitRow(lines[1]);
   if (sep.length === 0 || !sep.every(c => SEPARATOR_CELL.test(c))) return null;
 
-  const headers = splitRow(lines[0]);
+  // Formatting is stripped cell by cell, after splitting: on the whole table a
+  // `_…_` or `*…*` could pair up across a `|`, and a link's `\|` isn't yet a
+  // plain pipe.
+  const headers = splitRow(lines[0]).map(stripMarkdown);
   const width = headers.length;
   const rows = lines.slice(2).map(l => {
-    const cells = splitRow(l).slice(0, width);
+    const cells = splitRow(l).slice(0, width).map(stripMarkdown);
     while (cells.length < width) cells.push("");
     return cells;
   });
@@ -81,19 +89,24 @@ const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 /** Lower-case a title-cased header mid-sentence, leaving acronyms (pKa, DNA) alone. */
 const uncap = (s: string) => s.replace(/\b[A-Z][a-z]+\b/g, w => w.charAt(0).toLowerCase() + w.slice(1));
 
-export function tableToCards(text: string): TableCardsResult | null {
-  const table = parseMarkdownTable(text);
-  if (!table) return null;
-  const { headers, rows } = table;
-
-  const identifying: number[] = [];
-  const describing: number[] = [];
-  headers.forEach((_, c) => {
-    const values = rows.map(r => r[c]).filter(v => v.length > 0);
-    if (values.length === 0) return; // an all-empty column says nothing
-    const unique = new Set(values.map(norm)).size === values.length;
-    (unique ? identifying : describing).push(c);
+/**
+ * The starting guess at each column's role: all-different values name the
+ * row, a repeated value describes it, an all-empty column is left out. Only a
+ * guess — in a short table a describing column can be all-different by chance,
+ * which is why the capture preview lets each role be changed.
+ */
+export function inferColumnRoles(table: ParsedTable): ColumnRole[] {
+  return table.headers.map((_, c) => {
+    const values = table.rows.map(r => r[c]).filter(v => v.length > 0);
+    if (values.length === 0) return "ignore";
+    return new Set(values.map(norm)).size === values.length ? "identifying" : "describing";
   });
+}
+
+export function buildTableCards(table: ParsedTable, roles: ColumnRole[]): TableCard[] {
+  const { headers, rows } = table;
+  const identifying = headers.map((_, c) => c).filter(c => roles[c] === "identifying");
+  const describing = headers.map((_, c) => c).filter(c => roles[c] === "describing");
 
   const cards: TableCard[] = [];
   for (const row of rows) {
@@ -127,9 +140,5 @@ export function tableToCards(text: string): TableCardsResult | null {
     }
   }
 
-  return {
-    cards,
-    identifying: identifying.map(c => headers[c]),
-    describing: describing.map(c => headers[c]),
-  };
+  return cards;
 }

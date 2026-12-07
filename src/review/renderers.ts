@@ -18,6 +18,8 @@ import { decodeMultiStep } from "../generators/multi-step";
 import { decodeImageOcclusion } from "../types/image-occlusion";
 import { llmMarkingEnabled } from "../ai";
 import { editableTypeId, CardEditModal } from "./card-author";
+import { AGENT_MARK } from "../agent/save-cards";
+import { recordFeedback } from "../agent/style";
 import { updateStability, getStability, getDifficulty, updateDifficulty, GRADE_AGAIN, GRADE_HARD, GRADE_GOOD, GRADE_EASY, getLeitnerBox, leitnerNextBox, leitnerDueIso, computeNextDue, getParentNoteName } from "../scheduler";
 import { type ReviewView } from "./review-view";
 import { normalizeAnswer } from "../utils/text";
@@ -2326,6 +2328,15 @@ export async function renderCurrentCard(
       icon: "pencil",
       onClick: () => {
         new CardEditModal(view.app, view.plugin, variant, async (authored) => {
+          // An edit to a card the writer made is a preference worth learning.
+          if (view.app.metadataCache.getFileCache(cardFile)?.frontmatter?.[AGENT_MARK]) {
+            void recordFeedback(view.plugin, [{
+              kind: "edited",
+              type: variant.exerciseType,
+              before: `${variant.question} → ${variant.answer}`,
+              after: `${authored.variant.exerciseType}: ${authored.variant.question} → ${authored.variant.answer}`,
+            }]);
+          }
           await view.plugin.cardStore.updateVariants(cardFile, (vs) => {
             const idx = vs.findIndex(v => v.question === variant.question && v.exerciseType === variant.exerciseType);
             if (idx === -1) {

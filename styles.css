@@ -1545,6 +1545,45 @@ button.iris-cloze-reword:hover {
   background: transparent;
 }
 
+/* ─── Multi-sided: extra sides ───────────────────────────────────────── */
+.iris-author-side-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.iris-author-side-row > .iris-author-field {
+  flex: 1;
+  min-width: 0;
+}
+
+button.iris-author-side-remove,
+button.iris-author-add-side {
+  padding: 2px 8px;
+  font-size: 0.8em;
+  color: var(--text-faint);
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  cursor: pointer;
+}
+
+button.iris-author-side-remove {
+  font-size: 1.1em;
+  line-height: 1;
+  margin-top: 4px;
+}
+
+button.iris-author-add-side {
+  margin: 2px 0 8px;
+}
+
+button.iris-author-side-remove:hover,
+button.iris-author-add-side:hover {
+  color: var(--text-normal);
+  background: transparent;
+}
+
 /* ─── Property series (rank order mode) ──────────────────────────────── */
 .iris-series-option {
   display: flex;
@@ -1652,6 +1691,172 @@ input.iris-group-name-input {
   gap: 8px;
   margin-top: 16px;
 }
+
+/* ─── Capture preview ─────────────────────────────────────────────── */
+.iris-capture-modal {
+  width: min(640px, 92vw);
+}
+
+.iris-capture-desc {
+  margin: 0 0 12px;
+  color: var(--text-muted);
+  font-size: 0.9em;
+}
+
+.iris-capture-roles {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+
+.iris-capture-role {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.iris-capture-role-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.iris-capture-role-sample {
+  color: var(--text-faint);
+  font-size: 0.8em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.iris-capture-list-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  color: var(--text-muted);
+  font-size: 0.85em;
+}
+
+.iris-capture-list {
+  max-height: 40vh;
+  overflow-y: auto;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  padding: 4px 0;
+}
+
+.iris-capture-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.iris-capture-item:hover {
+  background: var(--background-modifier-hover);
+}
+
+.iris-capture-item input {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.iris-capture-item-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.iris-capture-item-sub {
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: 0.8em;
+}
+
+.iris-capture-fact {
+  padding: 6px 10px;
+  border-left: 2px solid var(--background-modifier-border);
+  color: var(--text-normal);
+}
+
+.iris-capture-retry {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+input.iris-capture-retry-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.iris-capture-item.is-existing {
+  color: var(--text-faint);
+  cursor: default;
+}
+
+.iris-capture-item-note {
+  flex-shrink: 0;
+  font-size: 0.8em;
+}
+
+.iris-capture-empty {
+  padding: 8px 10px;
+  color: var(--text-muted);
+  font-size: 0.9em;
+}
+
+.iris-capture-group {
+  margin-top: 16px;
+}
+
+input.iris-capture-group-input {
+  width: 100%;
+}
+
+.iris-capture-group-desc {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 0.85em;
+}
+
+.iris-capture-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.iris-capture-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+button.iris-capture-link {
+  padding: 0;
+  height: auto;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: var(--text-accent);
+  font-size: 0.85em;
+  cursor: pointer;
+}
+
+button.iris-capture-link:hover {
+  background: transparent;
+  text-decoration: underline;
+}
+
+button.iris-notice-action {
+  margin-top: 6px;
+}
+
 
 /* Audio review — standalone process, Q&A only */
 .iris-audio-view {

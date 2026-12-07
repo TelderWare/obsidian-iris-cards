@@ -24,9 +24,6 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_RETRIES = 2;
 const INITIAL_BACKOFF_MS = 1_000;
 
-export const TITLE_HINT =
-  " The input may start with a parenthetical like (Context: Note Title, Section, Subsection) identifying the source topic and its heading hierarchy. Only reference this context in your output when the fact itself lacks enough context to be unambiguous — do not gratuitously name-drop it.";
-
 function apiHeaders(apiKey: string) {
   return {
     "Content-Type": "application/json",
@@ -102,16 +99,4 @@ export async function callClaudeTool<T>(
   );
   if (!block?.input) throw new Error("No tool response from Claude.");
   return block.input;
-}
-
-/** Call Claude and return the text response. */
-export async function callClaudeText(
-  apiKey: string, model: string, system: string,
-  content: string, maxTokens: number,
-): Promise<string> {
-  const json = await apiRequest(apiKey, {
-    model, max_tokens: maxTokens, system,
-    messages: [{ role: "user", content }],
-  });
-  return (json?.content as { text?: string }[] | undefined)?.[0]?.text ?? "";
 }

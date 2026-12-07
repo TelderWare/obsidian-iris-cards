@@ -481,9 +481,14 @@ function getModuleDisplayName(file: TFile, fm: Record<string, unknown>, code: st
   return stripped || base || code;
 }
 
-/** How long a freshly written card sits out of the due queue before its first
- * review. Long enough that the wording isn't still in working memory. */
-export const NEW_CARD_COOLDOWN_MS = 10 * 60 * 1000;
+/** A freshly written card sits out of the due queue until the next local day,
+ * so its first review tests recall rather than the wording still in working
+ * memory. `offsetDays` shifts "now" for day-ahead forecasts. */
+export function isNewCardReady(file: TFile, offsetDays = 0): boolean {
+  const created = new Date(file.stat.ctime);
+  const firstDue = new Date(created.getFullYear(), created.getMonth(), created.getDate() + 1).getTime();
+  return Date.now() + offsetDays * MS_PER_DAY >= firstDue;
+}
 
 export function getDueCards(app: App, cardsFolder: string, offsetDays = 0, moduleFilter?: Set<string>, desiredRetention = 0.9, noteFilter?: string): TFile[] {
   const scored: { file: TFile; overdueRatio: number }[] = [];
@@ -501,12 +506,11 @@ export function getDueCards(app: App, cardsFolder: string, offsetDays = 0, modul
     const lastReviewed = (fm?.["last-reviewed"] as string) ?? null;
     const dt = elapsedDays(lastReviewed, offsetDays);
     if (!isFinite(dt)) {
-      // Never reviewed — normally the front of the queue. Hold a card back for
-      // a short while after it's written: being asked a question you typed a
-      // minute ago tests short-term memory, not recall. Infinite/practice mode
+      // Never reviewed — normally the front of the queue, but held back until
+      // the day after it's written: being asked a question you just typed
+      // tests short-term memory, not recall. Infinite/practice mode
       // (getAllCards) deliberately ignores this.
-      // offsetDays is honoured so day-ahead forecasts still count the card.
-      if (Date.now() + offsetDays * MS_PER_DAY - file.stat.ctime < NEW_CARD_COOLDOWN_MS) return;
+      if (!isNewCardReady(file, offsetDays)) return;
       scored.push({ file, overdueRatio: Infinity });
       return;
     }
@@ -597,7 +601,7 @@ export function getAllCards(app: App, cardsFolder: string, moduleFilter?: Set<st
 
 export function countDueFromCache(app: App, cardsFolder: string, offsetDays = 0, desiredRetention = 0.9, moduleFilter?: Set<string>): number {
   let count = 0;
-  forEachCard(app, cardsFolder, (_file, fm) => {
+  forEachCard(app, cardsFolder, (file, fm) => {
     if (fm?.["all-suspended"]) return;
     if (fm?.["waiting"]) return;
     if (moduleFilter && moduleFilter.size > 0) {
@@ -606,7 +610,7 @@ export function countDueFromCache(app: App, cardsFolder: string, offsetDays = 0,
     }
     const lastReviewed = (fm?.["last-reviewed"] as string) ?? null;
     const dt = elapsedDays(lastReviewed, offsetDays);
-    if (!isFinite(dt)) { count++; return; }
+    if (!isFinite(dt)) { if (isNewCardReady(file, offsetDays)) count++; return; }
 
     const nextDue = fm?.["next-due"] as string | undefined;
     if (nextDue) {
