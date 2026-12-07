@@ -93,6 +93,22 @@ export const DEFAULT_SETTINGS: IrisCardsSettings = {
  * (an older model) falls back to the default. */
 export const MARKING_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
 
+/** A setting description ending in links, joined "A, or B." — e.g. where to
+ * get an API key and where to watch what it spends. */
+function linkedDesc(text: string, links: [label: string, url: string][]): DocumentFragment {
+  const frag = document.createDocumentFragment();
+  frag.append(text);
+  links.forEach(([label, url], i) => {
+    if (i > 0) frag.append(i === links.length - 1 ? ", or " : ", ");
+    const a = document.createElement("a");
+    a.href = url;
+    a.textContent = label;
+    frag.append(a);
+  });
+  frag.append(".");
+  return frag;
+}
+
 export const FSRS_MIN_SAMPLES = 500;
 
 // Auto re-fit only after this many *new* post-first reviews have accumulated
@@ -161,7 +177,7 @@ export class IrisCardsSettingTab extends PluginSettingTab {
     addToggle("Enable AI features", "Generate exercise variants and mark typed answers with Claude. Off by default — everything works without it; you write your own cards.", "aiFeatures", () => this.display());
 
     if (s.aiFeatures) {
-      new Setting(containerEl).setName("Anthropic API key").setDesc("API key for Claude-generated review questions.").addText(t => {
+      new Setting(containerEl).setName("Anthropic API key").setDesc(linkedDesc("For the card writer and marking. ", [["Get a key", "https://platform.claude.com/settings/keys"], ["see what you've used", "https://platform.claude.com/usage"]])).addText(t => {
         t.inputEl.type = "password";
         t.setPlaceholder("sk-ant-...").setValue(s.anthropicApiKey).onChange(async (v) => { s.anthropicApiKey = v.trim(); await save(); });
       });
@@ -188,7 +204,7 @@ export class IrisCardsSettingTab extends PluginSettingTab {
           .setValue(s.marker).onChange(async (v) => { s.marker = v as "claude" | "jev"; await save(); this.display(); }));
 
       if (s.marker === "jev") {
-        new Setting(containerEl).setName("TypeSafe API key").setDesc("Key for Jev, from console.typesafe.ai/keys.").addText(t => {
+        new Setting(containerEl).setName("TypeSafe API key").setDesc(linkedDesc("For Jev. ", [["Get a key", "https://console.typesafe.ai/keys"]])).addText(t => {
           t.inputEl.type = "password";
           t.setPlaceholder("TypeSafe key").setValue(s.typesafeApiKey).onChange(async (v) => { s.typesafeApiKey = v.trim(); await save(); });
         });
@@ -201,7 +217,7 @@ export class IrisCardsSettingTab extends PluginSettingTab {
     addToggle("Experimental features", "Enable experimental features: audio-only review mode (text-to-speech questions, spoken answers).", "experimentalMode", () => this.display());
 
     if (s.experimentalMode) {
-      new Setting(containerEl).setName("ElevenLabs API key").setDesc("API key for text-to-speech and speech-to-text.").addText(t => {
+      new Setting(containerEl).setName("ElevenLabs API key").setDesc(linkedDesc("For text-to-speech and speech-to-text. ", [["Get a key", "https://elevenlabs.io/app/settings/api-keys"]])).addText(t => {
         t.inputEl.type = "password";
         t.setPlaceholder("xi-...").setValue(s.elevenLabsApiKey).onChange(async (v) => { s.elevenLabsApiKey = v.trim(); await save(); });
       });
