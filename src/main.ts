@@ -21,6 +21,7 @@ import { makeFlashcard, createImageOcclusionCard, createCardManually } from "./c
 import { checkAndRepairDueDates } from "./commands/due-date-audit";
 import { groupCards } from "./commands/group-cards";
 import { openStyleNote } from "./agent/style";
+import { aiEnabled } from "./ai";
 import { buildIrisCardsHomepageWidgets } from "./widgets/homepage-widget";
 import { syncFlashcardTask } from "./tasks-bridge";
 
@@ -118,6 +119,19 @@ export default class IrisCardsPlugin extends Plugin {
     });
 
     this.addCommand({
+      id: "write-missing-cards",
+      name: "Write cards for facts without any",
+      callback: async () => {
+        if (!aiEnabled(this)) {
+          new Notice("Turn on AI features and add an API key first.");
+          return;
+        }
+        const n = await this.pregen.queueFactsWithoutCards();
+        new Notice(n === 0 ? "Every fact already has cards." : `Writing cards for ${n} fact${n === 1 ? "" : "s"} in the background.`);
+      },
+    });
+
+    this.addCommand({
       id: "open-card-style",
       name: "Open card style note",
       callback: () => void openStyleNote(this),
@@ -142,7 +156,8 @@ export default class IrisCardsPlugin extends Plugin {
 
     this.app.workspace.onLayoutReady(() => {
       this.updateBadge();
-      this.pregen.pregenerateAll();
+      // Due facts first, then every other fact still without cards.
+      void this.pregen.pregenerateAll().then(() => this.pregen.queueFactsWithoutCards());
       void this.backfillDisplayTitlesOnce();
       this.maybeAutoOptimizeFSRS();
       // Catch up on parent-note tag changes made while the plugin was off.

@@ -147,6 +147,32 @@ export class PregenManager {
     } catch { /* a pending rewrite must never block card writing */ }
   }
 
+  /**
+   * Queue every fact in the cards folder that has no cards yet, due or not,
+   * so the writer covers them in the background. Skipped: facts the learner
+   * kept for hand-writing or the writer declined (`ai-cards`), images (their
+   * cards are hand-made), and grouped facts still waiting to be started —
+   * those are written when started, so nothing is spent on them up front.
+   * Returns how many were queued.
+   */
+  async queueFactsWithoutCards(): Promise<number> {
+    if (!aiEnabled(this.plugin)) return 0;
+    const prefix = (this.plugin.settings.cardsFolder.trim() || "Iris Cards") + "/";
+    let queued = 0;
+    for (const file of this.plugin.app.vault.getMarkdownFiles()) {
+      if (!file.path.startsWith(prefix) || this.plugin.qaCache.has(file.path)) continue;
+      const fm = this.plugin.app.metadataCache.getFileCache(file)?.frontmatter;
+      if (fm?.["waiting"] || fm?.[AI_CARDS_KEY]) continue;
+      let parsed;
+      try { parsed = parseQABlock(await this.plugin.app.vault.cachedRead(file)); } catch { continue; }
+      if (parsed.variants.length > 0 || !parsed.body.trim() || factImagePath(parsed.body)) continue;
+      this.enqueuePregen(file, 0);
+      queued++;
+    }
+    if (queued > 0) this.drainPregenQueue(this.plugin.settings.anthropicApiKey);
+    return queued;
+  }
+
   pregenerateQA(card: TFile, apiKey: string, priority = 1): void {
     if (!aiEnabled(this.plugin)) return;
     this.enqueuePregen(card, priority);

@@ -936,19 +936,14 @@ export class ReviewView extends ItemView {
     const active = variants.filter(v => !v.suspended && !v.rephrase);
     const variant = this.commitVariantFor(cardFile, active);
     if (!variant) {
-      // The AI can't write a card for an image, so that's left to you, the same
-      // as any fact with AI off.
+      // Still no cards after the writer's turn — an image, a fact it declined
+      // or one kept for hand-writing, or a failed call: you write the card,
+      // the same as with AI off, rather than the fact silently never coming up.
       if (active.length === 0) {
-        let parsedBody = "";
-        try {
-          parsedBody = (await getParsedCached(this.app, cardFile)).body;
-        } catch { /* unreadable card — handled as skipped below */ }
-        if (factImagePath(parsedBody)) {
-          await this.renderAuthorCard(cardFile);
-          return;
-        }
+        await this.renderAuthorCard(cardFile);
+        return;
       }
-      // No usable variants (generation failed with no fallback, or all suspended) — skip this card
+      // Has reviewable cards, just none of the filtered types — skip it.
       this.dueCards.shift();
       this.clearCommit(cardFile.path);
       await this.showNextCard();
