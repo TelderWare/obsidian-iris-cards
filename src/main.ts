@@ -140,23 +140,10 @@ export default class IrisCardsPlugin extends Plugin {
 
     this.app.workspace.onLayoutReady(() => {
       this.updateBadge();
-      // Due facts first, then every other fact still without cards.
-      void this.pregen.pregenerateAll().then(() => this.pregen.queueFactsWithoutCards());
-      void this.backfillDisplayTitlesOnce();
-      void this.hideCardKeysInElegance();
-      this.maybeAutoOptimizeFSRS();
-      // Clear leftovers older versions wrote into card files, including any
-      // an older copy of the plugin wrote on another device.
-      void this.cardStore.cleanOldCardData(this.settings.cardsFolder)
-        .catch(e => console.error("[iris-cards] clearing old card data failed", e));
-      // Catch up on parent-note tag changes made while the plugin was off.
-      void this.cardStore.syncInheritedTags(this.settings.cardsFolder);
-      this.scheduleEmptyNoteSweep();
-      // Closing a tab is when an abandoned empty note stops being "open", so
-      // that's when to look again. Also on a slow timer, for ones that age
-      // past the one-minute grace without any tab ever changing.
-      this.registerEvent(this.app.workspace.on("layout-change", () => this.scheduleEmptyNoteSweep()));
-      this.registerInterval(window.setInterval(() => this.scheduleEmptyNoteSweep(), 5 * 60_000));
+      // The sweeps below read every card, and none is urgent: wait until
+      // Obsidian and the other plugins have finished starting.
+      const startupWork = window.setTimeout(() => this.runStartupSweeps(), 5_000);
+      this.register(() => window.clearTimeout(startupWork));
     });
 
     const invalidateCache = (file: unknown) => { if (file instanceof TFile) this.qaCache.delete(file.path); };
@@ -272,6 +259,26 @@ export default class IrisCardsPlugin extends Plugin {
     } catch {
       // Non-fatal: hotkeys can be configured manually
     }
+  }
+
+  /** Background upkeep run once per start-up, after things have settled. */
+  private runStartupSweeps(): void {
+    void this.pregen.pregenerateAll().then(() => this.pregen.queueFactsWithoutCards());
+    void this.backfillDisplayTitlesOnce();
+    void this.hideCardKeysInElegance();
+    this.maybeAutoOptimizeFSRS();
+    // Clear leftovers older versions wrote into card files, including any
+    // an older copy of the plugin wrote on another device.
+    void this.cardStore.cleanOldCardData(this.settings.cardsFolder)
+      .catch(e => console.error("[iris-cards] clearing old card data failed", e));
+    // Catch up on parent-note tag changes made while the plugin was off.
+    void this.cardStore.syncInheritedTags(this.settings.cardsFolder);
+    this.scheduleEmptyNoteSweep();
+    // Closing a tab is when an abandoned empty note stops being "open", so
+    // that's when to look again. Also on a slow timer, for ones that age
+    // past the one-minute grace without any tab ever changing.
+    this.registerEvent(this.app.workspace.on("layout-change", () => this.scheduleEmptyNoteSweep()));
+    this.registerInterval(window.setInterval(() => this.scheduleEmptyNoteSweep(), 5 * 60_000));
   }
 
   private emptySweepTimer: number | null = null;
@@ -441,12 +448,16 @@ export default class IrisCardsPlugin extends Plugin {
   }
 
   async activateReviewView(): Promise<{ reused: boolean }> {
+    // A tab left over from before the plugin was reloaded still reports this
+    // view type, but holds Obsidian's "plugin has gone away" placeholder.
+    // Reuse only a live review; rebuild a stale tab in place.
     const existing = this.app.workspace.getLeavesOfType(VIEW_TYPE_REVIEW);
-    if (existing.length > 0) {
-      this.app.workspace.revealLeaf(existing[0]);
+    const live = existing.find(l => l.view instanceof ReviewView);
+    if (live) {
+      this.app.workspace.revealLeaf(live);
       return { reused: true };
     }
-    const leaf = this.app.workspace.getLeaf(false);
+    const leaf = existing[0] ?? this.app.workspace.getLeaf(false);
     await leaf.setViewState({ type: VIEW_TYPE_REVIEW, active: true });
     this.app.workspace.revealLeaf(leaf);
     return { reused: false };
@@ -454,11 +465,12 @@ export default class IrisCardsPlugin extends Plugin {
 
   async activateAudioReview(): Promise<void> {
     const existing = this.app.workspace.getLeavesOfType(VIEW_TYPE_AUDIO);
-    if (existing.length > 0) {
-      this.app.workspace.revealLeaf(existing[0]);
+    const live = existing.find(l => l.view instanceof AudioReviewView);
+    if (live) {
+      this.app.workspace.revealLeaf(live);
       return;
     }
-    const leaf = this.app.workspace.getLeaf("tab");
+    const leaf = existing[0] ?? this.app.workspace.getLeaf("tab");
     await leaf.setViewState({ type: VIEW_TYPE_AUDIO, active: true });
     this.app.workspace.revealLeaf(leaf);
   }
