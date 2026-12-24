@@ -408,7 +408,7 @@ export class CardStore {
   }
 
   /**
-   * Mark a variant as needing a rewrite (the review "Cheated" button). The flag
+   * Mark a variant as needing a rewrite (the review "Too easy" button). The flag
    * lives on the card so it outlives the session: the rewrite itself needs the
    * LLM, and it should still happen if that call fails or AI is off right now.
    */

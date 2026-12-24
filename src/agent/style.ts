@@ -12,7 +12,8 @@ import { sendMessage, type AgentRequest } from "./transport";
 
 export interface FeedbackEntry {
   at: string;
-  kind: "rejected" | "edited" | "retry-note" | "cheated";
+  /** "cheated" is what "too-easy" was called in older logs. */
+  kind: "rejected" | "edited" | "retry-note" | "too-easy" | "cheated";
   type?: string;
   before?: string;
   after?: string;

@@ -1,7 +1,8 @@
 ﻿import { ItemView, MarkdownRenderer, Notice, TFile, TFolder, WorkspaceLeaf, setIcon } from "obsidian";
 import type IrisCardsPlugin from "../main";
-import { activeModuleFilter, getDueCards, getAllCards, getModules, getParentNoteName, cardHasTag, cardForgettingScore, getWaitingGroups } from "../scheduler";
-import { playFeedbackSound } from "./feedback-sound";
+import { activeModuleFilter, getDueCards, getAllCards, getModules, getParentNoteName, cardHasTag, cardForgettingScore, easeIntoQueue, getWaitingGroups } from "../scheduler";
+import { playFeedbackSound, playYaySound } from "./feedback-sound";
+import { throwConfetti } from "./confetti";
 import { openCardLibrary } from "./card-library";
 import { EXERCISE_TYPES, exerciseTypeLabel, type QAVariant } from "../types/exercises";
 import { renderCurrentCard, getParsedCached, invalidateParsedCache, releaseCardKeys } from "./renderers";
@@ -90,6 +91,11 @@ export class ReviewView extends ItemView {
   /** Cards with a review recorded this session. Stepping back to one doesn't
    * record a second review of it. */
   private reviewedKeys = new Set<string>();
+  /** Cards answered this session, peeked ones included, for the progress bar. */
+  private finishedKeys = new Set<string>();
+  /** finishedKeys.size when the end was last celebrated, so the done card can
+   * be redrawn without setting it off again. */
+  private celebratedCount = 0;
   /** The already-reviewed card currently being revisited, if any. */
   private revisitKey: string | null = null;
   /** The question last shown per card, so stepping back finds the same one. */
@@ -98,6 +104,7 @@ export class ReviewView extends ItemView {
   private queueBusy = false;
   private backBtn: HTMLButtonElement | null = null;
   private forwardBtn: HTMLButtonElement | null = null;
+  private progressEl: HTMLElement | null = null;
   scrollBody: HTMLDivElement | null = null;
   layoutReady = false;
   private audioCtx: AudioContext | null = null;
@@ -334,7 +341,8 @@ export class ReviewView extends ItemView {
     const facts = this.filterByScope(this.infiniteMode
       ? await getAllCards(this.app, this.plugin.settings.cardsFolder, mf, nf, true)
       : await getDueCards(this.app, this.plugin.settings.cardsFolder, 0, mf, this.plugin.settings.desiredRetention, nf));
-    return facts.map(f => ({ file: f }));
+    // Infinite mode picks its own order as it goes.
+    return (this.infiniteMode ? facts : easeIntoQueue(this.app, facts)).map(f => ({ file: f }));
   }
 
   async loadDueCards(): Promise<void> {
@@ -347,6 +355,8 @@ export class ReviewView extends ItemView {
     this.backStack = [];
     this.forwardStack = [];
     this.reviewedKeys.clear();
+    this.finishedKeys.clear();
+    this.celebratedCount = 0;
     this.revisitKey = null;
     this.lastShownVariants.clear();
     if (this.dueCards.length === 0) {
@@ -567,6 +577,8 @@ export class ReviewView extends ItemView {
     }
 
     // Scrollable body
+    this.progressEl = container.createDiv({ cls: "iris-progress", attr: { role: "progressbar", "aria-valuemin": "0" } });
+    this.progressEl.createDiv({ cls: "iris-progress-fill" });
     this.scrollBody = container.createDiv({ cls: "iris-scroll-body" });
 
     this.layoutReady = true;
@@ -691,12 +703,29 @@ export class ReviewView extends ItemView {
     });
   }
 
+  /** How far through the queue this session is. Hidden where there's no end to
+   * measure against: infinite mode, writing sessions, or a single card. */
+  private updateProgress(): void {
+    const el = this.progressEl;
+    if (!el) return;
+    // A reviewed card being revisited is in the queue but isn't left to do.
+    const left = new Set(this.dueCards.map(itemKey).filter(k => !this.reviewedKeys.has(k)));
+    const done = [...this.finishedKeys].filter(k => !left.has(k)).length;
+    const total = done + left.size;
+    el.toggleClass("iris-hidden", this.infiniteMode || this.writingQuestions || total < 2);
+    el.setAttr("aria-valuemax", String(total));
+    el.setAttr("aria-valuenow", String(done));
+    el.setAttr("aria-label", `${done} of ${total} done`);
+    el.querySelector<HTMLElement>(".iris-progress-fill")!.style.width = `${total > 0 ? (done / total) * 100 : 0}%`;
+  }
+
   renderDoneCard(): void {
     this.writingQuestions = false;
     this.currentItem = null;
     this.clearDoneCheck();
     this.ensureLayout();
     this.updateNavButtons();
+    this.updateProgress();
     const body = this.scrollBody!;
     body.empty();
 
@@ -722,6 +751,7 @@ export class ReviewView extends ItemView {
       card.createEl("h2", { text: "No cards yet" });
       card.createEl("p", { text: `The folder "${folderPath}" doesn't contain any cards.` });
     } else if (this.reviewScope?.runThrough) {
+      this.celebrateEnd(card);
       card.createEl("p", { text: `Finished every card from ${this.reviewScope.label}.` });
       const scope = this.reviewScope;
       const more = card.createEl("button", { cls: "mod-cta", text: "Keep practising" });
@@ -735,6 +765,7 @@ export class ReviewView extends ItemView {
       // same cards and start it over.
       return;
     } else {
+      this.celebrateEnd(card);
       card.createEl("p", { text: "No cards due for review." });
       void this.renderWaitingGroups(card);
       void this.renderUnwrittenFacts(card);
@@ -752,6 +783,17 @@ export class ReviewView extends ItemView {
         await this.showNextCard();
       }
     }, 10_000);
+  }
+
+  /** "Yay!", a fanfare and confetti for reaching the end of the queue. Only
+   * after answering something: opening an empty queue isn't an achievement. */
+  private celebrateEnd(card: HTMLElement): void {
+    if (this.finishedKeys.size === 0) return;
+    card.createEl("h2", { text: "Yay!" });
+    if (this.finishedKeys.size <= this.celebratedCount) return;
+    this.celebratedCount = this.finishedKeys.size;
+    if (this.plugin.settings.soundFeedback) playYaySound(this.getOrCreateAudioCtx());
+    if (this.plugin.settings.flashFeedback) throwConfetti(this.contentEl);
   }
 
   /**
@@ -825,6 +867,7 @@ export class ReviewView extends ItemView {
       this.clearDoneCheck();
       this.writingQuestions = true;
       this.dueCards = unwritten;
+      this.finishedKeys.clear();
       await this.showNextCard();
     });
   }
@@ -878,6 +921,7 @@ export class ReviewView extends ItemView {
     this.sessionShowCount.set(itemKey(item), (this.sessionShowCount.get(itemKey(item)) ?? 0) + 1);
     this.ensureLayout();
     this.updateNavButtons();
+    this.updateProgress();
 
     const ai = aiEnabled(this.plugin);
     const apiKey = this.plugin.settings.anthropicApiKey;
@@ -1012,7 +1056,7 @@ export class ReviewView extends ItemView {
       variants = parsed.variants;
     } catch { /* body and variants stay empty */ }
     // A card lands here with questions when none are reviewable: flagged for a
-    // rewrite (the Cheated button, with no AI to do it) or all suspended.
+    // rewrite (the Too easy button, with no AI to do it) or all suspended.
     const flagged = variants.filter(v => v.rephrase && !v.suspended);
     // The "(Context: …)" breadcrumb is separated from the fact itself: it
     // orients you no matter which type is selected, while the sentence below
@@ -1168,6 +1212,38 @@ export class ReviewView extends ItemView {
     }
   }
 
+  /**
+   * "Too easy": the answer came without real recall, from the wording or by
+   * reflex. That says nothing about the memory, so no review is recorded and
+   * the card stays due. The question is flagged and rewritten harder, and the
+   * card goes to the back of the queue to be asked again.
+   */
+  async tooEasy(file: TFile, variant: QAVariant): Promise<void> {
+    if (this.queueBusy || this.currentItem?.file.path !== file.path) return;
+    this.queueBusy = true;
+    try {
+      this.freezeCurrentCard();
+      this.renderStateCache.delete(file.path + "\0" + variant.question);
+      try {
+        // The flag outlives the session, so the rewrite still happens later if
+        // it fails now or AI is off.
+        await this.plugin.cardStore.flagRephrase(file, variant.question);
+        void this.plugin.pregen.rephraseVariant(file, variant.question);
+      } catch (e) {
+        console.error("[iris-cards] failed to flag question", file.path, e);
+        new Notice(`Couldn't flag this question — ${file.basename} may be malformed.\nRun "Check card health" to see the details.`, 8000);
+      }
+      this.plugin.qaCache.delete(file.path);
+      this.clearCommit(file.path);
+      // Infinite mode sends every card to the back anyway.
+      if (!this.infiniteMode && this.dueCards[0]) this.dueCards.push(this.dueCards[0]);
+      await this.advanceAfterRate();
+    } finally {
+      this.queueBusy = false;
+      this.updateNavButtons();
+    }
+  }
+
   private async recordAndAdvance(file: TFile, correct: boolean, userAnswer?: string, questionShown?: string, elapsedMs?: number, gapTerm?: string, grade?: number): Promise<void> {
     this.freezeCurrentCard();
 
@@ -1197,6 +1273,7 @@ export class ReviewView extends ItemView {
       }
     }
 
+    this.finishedKeys.add(file.path);
     await this.advanceAfterRate(file);
   }
 
@@ -1236,6 +1313,7 @@ export class ReviewView extends ItemView {
       await this.showNextCard();
     } else {
       this.dueCards.splice(idx, 1);
+      this.updateProgress();
       this.plugin.updateBadge();
     }
   }

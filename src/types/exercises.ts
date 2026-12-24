@@ -37,8 +37,8 @@ export interface QAVariant {
    */
   gapDifficulties?: Record<string, number>;
   /**
-   * Set when the learner answered this variant by cheating (recognizing the
-   * phrasing rather than recalling the fact) or by reflex. The question needs
+   * Set when the learner found this variant too easy (recognizing the
+   * phrasing rather than recalling the fact, or answering by reflex). The question needs
    * rewriting from a different angle before it's asked again; cleared once the
    * rewrite lands.
    */

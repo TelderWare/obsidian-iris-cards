@@ -26,7 +26,7 @@ const WRITABLE_TYPES: ReadonlySet<string> = new Set(QUESTION_TYPES.map(t => t.ty
  * from the card writer in backlog mode when it's queued — at startup for due
  * cards, or just ahead of it in review. A fact that already has cards is left
  * as it is: the writer makes a fact's cards once, and a card stops working
- * only through the review's "Cheated" flag, which sends it to repair.
+ * only through the review's "Too easy" button, which sends it to repair.
  *
  * The queue keeps the review's contract: qaCache holds a promise of each
  * queued card's variants, resolved when its cards are written (or with what it
@@ -36,6 +36,8 @@ export class PregenManager {
   private pregenQueue: PregenEntry[] = [];
   private pregenQueued = new Set<string>();
   private pregenRunning = 0;
+  /** Rewrites in progress, by card path and question. */
+  private rephrasing = new Map<string, Promise<boolean>>();
   private readonly PREGEN_CONCURRENCY = 3;
 
   constructor(private plugin: IrisCardsPlugin) {}
@@ -76,10 +78,10 @@ export class PregenManager {
   }
 
   /**
-   * Why a variant flagged by the review's "Cheated" button is being rewritten.
+   * Why a variant flagged by the review's "Too easy" button is being rewritten.
    */
   private static readonly REPHRASE_REASON =
-    "The learner answered this from the way it is worded — recognizing the phrasing, or answering by reflex — rather than by recalling the fact.";
+    "The learner found this too easy: they got it from the way it is worded, or by reflex, without having to recall the fact. The replacement must take more recall, and must not hint at its answer.";
 
   /**
    * Replace one variant with a card the writer makes in repair mode: the same
@@ -87,16 +89,27 @@ export class PregenManager {
    * variant's schedule is kept; everything bound to the old wording is reset.
    * Hand-authored types are left flagged for their author.
    *
-   * Returns whether the card actually changed.
+   * Returns whether the card actually changed. A second request for the same
+   * question joins the one already running: a card marked too easy can come
+   * back round while its rewrite is still being written.
    */
-  async rephraseVariant(card: TFile, question: string): Promise<boolean> {
+  rephraseVariant(card: TFile, question: string): Promise<boolean> {
+    const key = card.path + "\0" + question.trim();
+    const running = this.rephrasing.get(key);
+    if (running) return running;
+    const run = this.runRephrase(card, question).finally(() => this.rephrasing.delete(key));
+    this.rephrasing.set(key, run);
+    return run;
+  }
+
+  private async runRephrase(card: TFile, question: string): Promise<boolean> {
     if (!aiEnabled(this.plugin)) return false;
     try {
       const parsed = parseQABlock(await this.plugin.app.vault.read(card));
       const target = parsed.variants.find(v => v.question.trim() === question.trim());
       if (!target || !parsed.body.trim() || !WRITABLE_TYPES.has(target.exerciseType)) return false;
 
-      void recordFeedback(this.plugin, [{ kind: "cheated", type: target.exerciseType, before: target.question.split("\n")[0] }]);
+      void recordFeedback(this.plugin, [{ kind: "too-easy", type: target.exerciseType, before: target.question.split("\n")[0] }]);
       const result = await writeCardsFor(this.plugin, {
         fact: parsed.body,
         mode: "repair",

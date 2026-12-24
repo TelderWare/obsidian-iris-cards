@@ -39,7 +39,7 @@
 
 /* Review view */
 .iris-review {
-  padding: 24px;
+  padding: 24px 24px 8px;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -145,6 +145,25 @@
 
 .iris-filter-row label {
   cursor: pointer;
+}
+
+.iris-progress {
+  flex-shrink: 0;
+  width: 100%;
+  max-width: var(--file-line-width);
+  height: 4px;
+  margin: 0 auto 12px;
+  border-radius: var(--radius-s);
+  background: var(--background-modifier-border);
+  overflow: hidden;
+}
+
+.iris-progress-fill {
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: var(--interactive-accent);
+  transition: width 0.3s ease-out;
 }
 
 .iris-scroll-body {
@@ -259,7 +278,8 @@ button.iris-show-btn {
 
 .iris-actions {
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   justify-content: center;
   padding-top: 16px;
 }
@@ -299,8 +319,12 @@ button.iris-rate-btn:hover {
   border-color: var(--text-success);
 }
 
+.iris-rate-too-easy {
+  color: var(--text-muted);
+}
+
 /* Key-selected grade: briefly light up the button so the user sees which
-   number key (0-3) maps to which rating before it commits. currentColor is the
+   number key (0-4) maps to which rating before it commits. currentColor is the
    grade's own colour (error/warning/accent/success), so the glow matches. */
 .iris-rate-btn.iris-rate-key-active {
   background: var(--background-modifier-hover);
@@ -463,6 +487,21 @@ input.iris-answer-input.iris-answer-input-incorrect {
 .iris-flash-record {
   animation: iris-flash-edge-anim 0.5s ease-out forwards;
   --flash-color: rgba(60, 130, 255, 0.45);
+}
+
+.iris-confetti {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.iris-confetti-piece {
+  position: absolute;
+  top: 100%;
+  width: 7px;
+  height: 11px;
+  border-radius: 1px;
 }
 
 .iris-record-icon {
@@ -846,17 +885,30 @@ button.iris-card-icon {
   flex-wrap: wrap;
 }
 
-/* Two quiet outs, rendered the same way: "Don't know" on its own row under the
-   options/input before answering, "Cheated" on its own row under the grades
-   after. Neither is an answer or a grade, so neither takes a place in those
-   rows or their weight. The tighter padding pulls the row up against the one
-   it belongs to. */
-.iris-cheat-row,
+/* "Don't know" is a quiet out on its own row: it isn't an answer, so it
+   doesn't take a place among them or their weight. */
 .iris-dont-know-row {
   padding-top: 4px;
 }
 
-button.iris-cheat-btn,
+/* In review it sits at the very bottom, inside the card's own bottom padding,
+   so it can't cover content and nothing shifts when it goes. */
+.iris-review .iris-card {
+  padding-bottom: 32px;
+}
+
+.iris-review .iris-dont-know-row {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  padding: 0;
+}
+
+.iris-review button.iris-dont-know-btn {
+  height: 28px;
+}
+
 button.iris-dont-know-btn,
 button.iris-appeal-btn {
   background: transparent;
@@ -868,14 +920,12 @@ button.iris-appeal-btn {
   padding: 4px 8px;
 }
 
-button.iris-cheat-btn:hover,
 button.iris-dont-know-btn:hover,
 button.iris-appeal-btn:hover {
   color: var(--text-muted);
   text-decoration: underline;
 }
 
-button.iris-cheat-btn:disabled,
 button.iris-dont-know-btn:disabled,
 button.iris-appeal-btn:disabled {
   opacity: 0.5;

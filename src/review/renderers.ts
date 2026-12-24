@@ -38,6 +38,8 @@ export type RenderContext = Component & {
   infiniteMode: boolean;
   getRenderState(cardFile: TFile, variant: QAVariant): Record<string, unknown>;
   playFeedback(correct: boolean, record?: boolean): void;
+  /** Have this question rewritten harder, without recording a review. */
+  tooEasy(cardFile: TFile, variant: QAVariant): Promise<void>;
 };
 
 class PeekModal extends Modal {
@@ -126,18 +128,24 @@ export function createAnswerHandler(
 
 // ─── Rating Keys ────────────────────────────────────────────────────────
 
-/** Display metadata for each FSRS grade — single source for label/colour/key. */
+/** Not an FSRS grade: sits at the end of the grade row, but asks for a harder
+ * question instead of grading this one. See ReviewView.tooEasy. */
+const TOO_EASY = 5;
+
+/** Display metadata for each button in the grade row — single source for
+ * label/colour/key. */
 const GRADE_META: Record<number, { label: string; cls: string; key: string }> = {
   [GRADE_AGAIN]: { label: "Again", cls: "iris-rate-again", key: "0" },
   [GRADE_HARD]:  { label: "Hard",  cls: "iris-rate-hard",  key: "1" },
   [GRADE_GOOD]:  { label: "Medium", cls: "iris-rate-good", key: "2" },
   [GRADE_EASY]:  { label: "Easy",  cls: "iris-rate-easy",  key: "3" },
+  [TOO_EASY]:   { label: "Too easy", cls: "iris-rate-too-easy", key: "4" },
 };
 
 /** Grades offered after a card is answered *correctly* (Again is implicit-wrong). */
-const POST_GRADES = [GRADE_HARD, GRADE_GOOD, GRADE_EASY];
+const POST_GRADES = [GRADE_HARD, GRADE_GOOD, GRADE_EASY, TOO_EASY];
 /** Grades offered for self-graded (manual reveal) cards. */
-const SELF_GRADES = [GRADE_AGAIN, GRADE_HARD, GRADE_GOOD, GRADE_EASY];
+const SELF_GRADES = [GRADE_AGAIN, GRADE_HARD, GRADE_GOOD, GRADE_EASY, TOO_EASY];
 
 function gradeKeyMap(grades: number[]): Record<string, number> {
   return Object.fromEntries(grades.map(g => [GRADE_META[g].key, g]));
@@ -399,44 +407,9 @@ class CardController {
     if (this.interactive) scrollActionsIntoView(actions);
   }
 
-  /**
-   * "Cheated" — the answer came from knowing how questions are phrased, or from
-   * reflex, rather than from recall. Records Again and flags the variant so its
-   * wording is rewritten before it comes round again.
-   *
-   * The typed answer is deliberately not passed on: recording a cheated-correct
-   * string as an accepted answer (or a knee-jerk one as known-incorrect) would
-   * train marking on an answer the learner never really produced.
-   *
-   * Rendered in its own row under `container` rather than inside it: it isn't a
-   * grade, and sitting in the grade row invited it being read as a fourth one.
-   * Only offered where the answer was right — cheating is a claim about a
-   * correct answer, so there's nothing to confess after a wrong one.
-   */
-  addCheatButton(container: HTMLElement, gapTerm?: string): void {
-    if (!this.interactive) return;
-    const row = createDiv({ cls: "iris-actions iris-cheat-row" });
-    container.insertAdjacentElement("afterend", row);
-    const btn = row.createEl("button", {
-      cls: "iris-cheat-btn",
-      text: "Cheated",
-      attr: { "aria-label": "Cheated or knee-jerk — rephrase this question" },
-    });
-    let pressed = false;
-    this.on(btn, "click", async () => {
-      if (pressed) return;
-      pressed = true;
-      btn.disabled = true;
-      // Drop the row's key bindings so a stray digit can't grade the card that
-      // replaces this one.
-      this.keyCleanup?.();
-      // Flagged before the review is recorded, so the two writes to the card
-      // file are sequenced — and so the intent survives the rewrite failing or
-      // AI being unavailable.
-      await this.view.plugin.cardStore.flagRephrase(this.cardFile, this.variant.question);
-      await this.answer(false, undefined, gapTerm, GRADE_AGAIN);
-      void this.view.plugin.pregen.rephraseVariant(this.cardFile, this.variant.question);
-    });
+  /** Previews have no saved card to rewrite, so they don't offer Too easy. */
+  private offered(grades: number[]): number[] {
+    return this.interactive ? grades : grades.filter(g => g !== TOO_EASY);
   }
 
   /**
@@ -445,7 +418,7 @@ class CardController {
    */
   prerenderRating(): HTMLElement {
     const rating = this.card.createDiv({ cls: "iris-actions iris-post-rating iris-pre-rating" });
-    for (const g of POST_GRADES) {
+    for (const g of this.offered(POST_GRADES)) {
       const m = GRADE_META[g];
       rating.createEl("button", { cls: `iris-rate-btn ${m.cls}`, text: m.label, attr: { "aria-label": m.label } });
     }
@@ -462,14 +435,13 @@ class CardController {
     let rating = this.card.querySelector<HTMLElement>(".iris-post-rating");
     if (!rating) {
       rating = this.card.createDiv({ cls: "iris-actions iris-post-rating" });
-      for (const g of POST_GRADES) {
+      for (const g of this.offered(POST_GRADES)) {
         const m = GRADE_META[g];
         rating.createEl("button", { cls: `iris-rate-btn ${m.cls}`, text: m.label, attr: { "aria-label": `${m.label} [${m.key}]` } });
       }
     }
     rating.removeClass("iris-pre-rating");
     this.wireGradeButtons(rating, POST_GRADES, (grade) => void this.answer(true, userAnswer, gapTerm, grade));
-    this.addCheatButton(rating, gapTerm);
     if (this.interactive) scrollActionsIntoView(rating);
   }
 
@@ -478,6 +450,7 @@ class CardController {
    * the manual-reveal self-grade (Again/Hard/Good/Easy) and the error fallback.
    */
   renderGradeButtons(container: HTMLElement, grades: number[], onPick: (grade: number) => void): void {
+    grades = this.offered(grades);
     for (const g of grades) {
       const m = GRADE_META[g];
       container.createEl("button", { cls: `iris-rate-btn ${m.cls}`, text: m.label, attr: { "aria-label": `${m.label} [${m.key}]` } });
@@ -486,13 +459,19 @@ class CardController {
   }
 
   /**
-   * Bind clicks + 1–4 keys onto grade buttons already present in `container`,
+   * Bind clicks + number keys onto grade buttons already present in `container`,
    * with a one-shot guard so a card is graded exactly once. No keyboard binding
-   * is installed for non-interactive previews.
+   * is installed for non-interactive previews. Too easy is handled here, so
+   * `onPick` only ever sees real grades.
    */
   private wireGradeButtons(container: HTMLElement, grades: number[], onPick: (grade: number) => void): void {
     let clicked = false;
-    const pick = (grade: number) => { if (!clicked) { clicked = true; onPick(grade); } };
+    const pick = (grade: number) => {
+      if (clicked) return;
+      clicked = true;
+      if (grade === TOO_EASY) void this.view.tooEasy(this.cardFile, this.variant);
+      else onPick(grade);
+    };
     const cleanup = this.interactive ? bindRatingKeys(this.view, container, gradeKeyMap(grades), pick) : () => {};
     this.keyCleanup = cleanup;
     for (const btn of Array.from(container.querySelectorAll<HTMLButtonElement>(".iris-rate-btn"))) {
@@ -602,9 +581,6 @@ async function renderManualReveal(
       controller.feedback(correct, false);
       void answer(correct, typedAnswer(), opts.gapTerm, grade);
     });
-    // A blank answer only offers Again — there's no correct answer to have
-    // cheated your way to.
-    if (grades.length > 1) controller.addCheatButton(actions, opts.gapTerm);
     actions.removeClass("iris-hidden");
     if (controller.interactive) scrollActionsIntoView(actions);
   };
@@ -646,7 +622,6 @@ async function renderManualReveal(
         controller.renderGradeButtons(rating, POST_GRADES, (grade) => {
           void answer(true, typedAnswer(), opts.gapTerm, grade);
         });
-        controller.addCheatButton(rating, opts.gapTerm);
         if (controller.interactive) scrollActionsIntoView(rating);
       });
     }
@@ -708,8 +683,8 @@ async function renderInputCard(a: RenderArgs, opts: InputOpts): Promise<void> {
   controller.on(input, "compositionend", () => { composing = false; });
 
   // Honest out: reveal the answer and take the Again, instead of guessing
-  // (which pollutes marking) or typing filler. Its own quiet row under the
-  // answering controls, mirroring "Cheated" under the grades.
+  // (which pollutes marking) or typing filler. Its own quiet row, apart from
+  // the answering controls.
   const dontKnowRow = card.createDiv({ cls: "iris-actions iris-dont-know-row" });
   const dontKnowBtn = dontKnowRow.createEl("button", { cls: "iris-dont-know-btn", text: "Don't know" });
 
@@ -996,7 +971,7 @@ async function renderChoiceCard(a: RenderArgs, opts: ChoiceOpts): Promise<void> 
   // "Don't know" reveals the answer and counts as incorrect — an honest out
   // that beats guessing (a lucky guess would schedule the card as known). It
   // sits in its own quiet row under the options rather than among them: it
-  // isn't one of the answers, just as "Cheated" isn't one of the grades.
+  // isn't one of the answers.
   const dontKnowRow = card.createDiv({ cls: "iris-actions iris-dont-know-row" });
   const dontKnowBtn = dontKnowRow.createEl("button", { cls: "iris-dont-know-btn", text: "Don't know" });
   controller.on(dontKnowBtn, "click", async () => {
@@ -2187,7 +2162,8 @@ async function renderErrorFallback(a: RenderArgs, err: unknown): Promise<void> {
       answerSection.setText(answerMd);
     }
     const actions = card.createDiv({ cls: "iris-actions iris-hidden" });
-    controller.renderGradeButtons(actions, SELF_GRADES, (grade) => {
+    // Too easy is about a question that was seen; this one couldn't be shown.
+    controller.renderGradeButtons(actions, SELF_GRADES.filter(g => g !== TOO_EASY), (grade) => {
       const correct = grade !== GRADE_AGAIN;
       controller.feedback(correct, false);
       void a.answer(correct, undefined, undefined, grade);

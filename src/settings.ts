@@ -152,8 +152,8 @@ export class IrisCardsSettingTab extends PluginSettingTab {
     // ─── Cards ──────────────────────────────────────────────
     containerEl.createEl("h3", { text: "Cards" });
     addText("Cards folder", "Folder where Iris Cards are stored.", "cardsFolder", "Iris Cards");
-    addToggle("Sound feedback", "Play a chime for correct and a buzz for incorrect.", "soundFeedback");
-    addToggle("Flash feedback", "Flash the screen green or red on correct/incorrect.", "flashFeedback");
+    addToggle("Sound feedback", "Play a chime for correct, a buzz for incorrect and a fanfare when you finish.", "soundFeedback");
+    addToggle("Flash feedback", "Flash the screen green or red on correct/incorrect, with confetti when you finish.", "flashFeedback");
 
     new Setting(containerEl).setName("Badge position").setDesc("Where to show the due-card count badge on the ribbon icon.").addDropdown(d =>
       d.addOptions({

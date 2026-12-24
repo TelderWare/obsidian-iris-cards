@@ -485,6 +485,61 @@ export function getDueCards(app: App, cardsFolder: string, offsetDays = 0, modul
   return scored.map(s => s.file);
 }
 
+/** How many likely-known cards a review session opens with. */
+const WARM_UP_CARDS = 3;
+/** After the warm-up, every Nth card is the easiest one left. */
+const EASY_EVERY = 3;
+
+/**
+ * Rough chance of getting a card right now: FSRS recall, scaled by how the
+ * last five reviews went. Recall alone barely separates due cards, since they
+ * all come due at about the same level. Never-reviewed cards score 0.
+ */
+export function cardEase(fm: Record<string, unknown> | undefined): number {
+  if (!fm?.["last-reviewed"]) return 0;
+  const recent = parseReviewLog(fm).slice(-5);
+  const right = recent.filter(e => e.correct).length;
+  return (1 - cardForgettingScore(fm)) * (right + 1) / (recent.length + 2);
+}
+
+/**
+ * Reorder a due queue (most urgent first) so a session starts gently: a few
+ * likely-known cards, from different notes where possible, then the urgent
+ * order with an easier card mixed in regularly. Nothing is added or dropped.
+ */
+export function easeIntoQueue(app: App, files: TFile[]): TFile[] {
+  const ease = new Map<TFile, number>();
+  const note = new Map<TFile, string | undefined>();
+  for (const f of files) {
+    const fm = app.metadataCache.getFileCache(f)?.frontmatter;
+    ease.set(f, cardEase(fm));
+    note.set(f, getParentNoteName(fm));
+  }
+  const easiest = files.filter(f => ease.get(f)! > 0).sort((a, b) => ease.get(b)! - ease.get(a)!);
+
+  const out = new Set<TFile>();
+  const notes = new Set<string>();
+  for (const f of easiest) {
+    if (out.size >= WARM_UP_CARDS) break;
+    const n = note.get(f);
+    if (n && notes.has(n)) continue;
+    if (n) notes.add(n);
+    out.add(f);
+  }
+  for (const f of easiest) {
+    if (out.size >= WARM_UP_CARDS) break;
+    out.add(f);
+  }
+
+  let sinceEasy = 0;
+  while (out.size < files.length) {
+    const easy = sinceEasy === EASY_EVERY - 1 ? easiest.find(f => !out.has(f)) : undefined;
+    out.add(easy ?? files.find(f => !out.has(f))!);
+    sinceEasy = (sinceEasy + 1) % EASY_EVERY;
+  }
+  return [...out];
+}
+
 /** Treat brand-new (never-reviewed) cards as if they have this much chance of being
  * forgotten. Tuned so new cards rank above well-stabilized review cards but below
  * cards the user is actively losing — appropriate for infinite/cram mode where
