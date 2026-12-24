@@ -1,4 +1,4 @@
-import { type App, type Component, Component as ComponentImpl, Menu, Modal, Platform, TFile, MarkdownRenderer, setIcon } from "obsidian";
+import { type App, type Component, Component as ComponentImpl, Menu, Modal, Platform, TFile, MarkdownRenderer, View, setIcon } from "obsidian";
 import type IrisCardsPlugin from "../main";
 import { type ParsedQA, type QAVariant, type ExerciseType } from "../types/exercises";
 import { parseQABlock } from "../types/qa-block";
@@ -174,6 +174,24 @@ function buttonForGrade(container: HTMLElement, grade: number): HTMLButtonElemen
 }
 
 /**
+ * Whether a keypress caught by the document-level listener is meant for this
+ * card view. The listener sits on `document`, so without this it fired while
+ * typing in a note (the editor is contenteditable, not a textarea), in a
+ * modal, or with the review tab in the background.
+ */
+function keyIsForView(view: Component, e: KeyboardEvent): boolean {
+  const t = e.target;
+  if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return false;
+  if (t instanceof HTMLElement && (t.isContentEditable || t.closest(".modal-container, .menu"))) return false;
+  if (view instanceof View) {
+    // Only the focused tab takes keys, and only while it's actually on screen.
+    if (view.app.workspace.getActiveViewOfType(View) !== view) return false;
+    if (!view.containerEl.isShown()) return false;
+  }
+  return true;
+}
+
+/**
  * Low-level card key listener: one live document listener per view (binding a
  * new one replaces the prior), swept on view unload. `handler` gets the event
  * plus its own cleanup so it can unbind once it consumes a key.
@@ -186,7 +204,7 @@ function bindCardKeyListener(
   activeRatingKeyCleanup.get(view)?.();
 
   const onKey = (e: KeyboardEvent) => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    if (!keyIsForView(view, e)) return;
     handler(e, cleanup);
   };
   const cleanup = () => {
