@@ -1,6 +1,6 @@
 ﻿import { ItemView, MarkdownRenderer, Menu, Notice, Platform, TFile, TFolder, WorkspaceLeaf, setIcon } from "obsidian";
 import type IrisCardsPlugin from "../main";
-import { activeModuleFilter, getDueCards, getAllCards, getModules, getParentNoteName, cardHasTag, cardForgettingScore, easeIntoQueue, getWaitingGroups } from "../scheduler";
+import { activeModuleFilter, getCardParentNotes, getDueCards, getAllCards, getModules, getParentNoteName, cardHasTag, cardForgettingScore, easeIntoQueue, getWaitingGroups } from "../scheduler";
 import { playFeedbackSound, playYaySound } from "./feedback-sound";
 import { throwConfetti } from "./confetti";
 import { openCardLibrary } from "./card-library";
@@ -105,6 +105,7 @@ export class ReviewView extends ItemView {
   private backBtn: HTMLElement | null = null;
   private forwardBtn: HTMLElement | null = null;
   private filterBtn: HTMLElement | null = null;
+  private noteFilterBtn: HTMLElement | null = null;
   private progressEl: HTMLElement | null = null;
   scrollBody: HTMLDivElement | null = null;
   layoutReady = false;
@@ -179,6 +180,17 @@ export class ReviewView extends ItemView {
       default:
         return files;
     }
+  }
+
+  /**
+   * Notes blocked from review. Read from settings each time so a rename
+   * (which main.ts follows in settings) is picked up. A note or single card
+   * the user explicitly picked to review is honoured even if blocked.
+   */
+  private get blockedNotes(): Set<string> | undefined {
+    if (this.reviewScope?.kind === "note" || this.reviewScope?.kind === "card") return undefined;
+    const blocked = this.plugin.settings.reviewBlockedNotes;
+    return blocked.length > 0 ? new Set(blocked) : undefined;
   }
 
   getRenderState(cardFile: TFile, variant: QAVariant): Record<string, unknown> {
@@ -349,8 +361,8 @@ export class ReviewView extends ItemView {
       return all.sort((a, b) => a.basename.localeCompare(b.basename)).map(f => ({ file: f }));
     }
     const facts = this.filterByScope(this.infiniteMode
-      ? await getAllCards(this.app, this.plugin.settings.cardsFolder, mf, nf, true)
-      : await getDueCards(this.app, this.plugin.settings.cardsFolder, 0, mf, this.plugin.settings.desiredRetention, nf));
+      ? await getAllCards(this.app, this.plugin.settings.cardsFolder, mf, nf, true, this.blockedNotes)
+      : await getDueCards(this.app, this.plugin.settings.cardsFolder, 0, mf, this.plugin.settings.desiredRetention, nf, this.blockedNotes));
     // Infinite mode picks its own order as it goes.
     return (this.infiniteMode ? facts : easeIntoQueue(this.app, facts)).map(f => ({ file: f }));
   }
@@ -510,6 +522,9 @@ export class ReviewView extends ItemView {
       void openCardLibrary(this.plugin);
     });
 
+    this.noteFilterBtn = this.addAction("files", "Filter notes", (evt) => {
+      this.showNoteFilterMenu(evt);
+    });
     this.filterBtn = this.addAction("list-filter", "Filter questions", (evt) => {
       this.showCardFilterMenu(evt);
     });
@@ -650,9 +665,65 @@ export class ReviewView extends ItemView {
     menu.showAtPosition(at);
   }
 
+  /**
+   * Every note that has cards, ticked while its cards are in review. Untick a
+   * note to keep its cards out. Like the question filter, the menu reopens in
+   * place after each toggle.
+   */
+  private showNoteFilterMenu(evt: MouseEvent | { x: number; y: number }): void {
+    let at: { x: number; y: number };
+    if (evt instanceof MouseEvent) {
+      const rect = (this.noteFilterBtn ?? evt.target as HTMLElement).getBoundingClientRect();
+      at = { x: rect.left, y: rect.bottom };
+    } else {
+      at = evt;
+    }
+    const menu = new Menu();
+    const blocked = this.plugin.settings.reviewBlockedNotes;
+    const notes = getCardParentNotes(this.app, this.plugin.settings.cardsFolder);
+
+    menu.addItem(item => item.setSection("iris-notes").setTitle("Notes").setIsLabel(true));
+    if (notes.length === 0) {
+      menu.addItem(item => item.setSection("iris-notes").setTitle("No notes have cards yet").setDisabled(true));
+    }
+    for (const note of notes) {
+      const included = !blocked.includes(note.path);
+      menu.addItem(item => item
+        .setSection("iris-notes")
+        .setTitle(note.basename)
+        .setChecked(included)
+        .onClick(() => {
+          const current = this.plugin.settings.reviewBlockedNotes;
+          // setBlockedNotes updates settings before its first await, so the
+          // reopened menu already shows the new tick.
+          void this.setBlockedNotes(included ? [...current, note.path] : current.filter(p => p !== note.path));
+          this.showNoteFilterMenu(at);
+        }));
+    }
+
+    if (blocked.length > 0) {
+      menu.addItem(item => item
+        .setSection("iris-clear")
+        .setTitle("Include all notes")
+        .setIcon("x")
+        .onClick(() => void this.setBlockedNotes([])));
+    }
+    menu.showAtPosition(at);
+  }
+
   /** Light the filter action while any filter narrows the queue. */
   private updateFilterButton(): void {
     this.filterBtn?.toggleClass("is-active", this.moduleFilter.size + this.typeFilter.size > 0);
+    this.noteFilterBtn?.toggleClass("is-active", this.plugin.settings.reviewBlockedNotes.length > 0);
+  }
+
+  private async setBlockedNotes(paths: string[]): Promise<void> {
+    this.plugin.settings.reviewBlockedNotes = paths;
+    await this.plugin.saveSettings();
+    this.updateFilterButton();
+    this.plugin.updateBadge();
+    this.layoutReady = false;
+    await this.loadDueCards();
   }
 
   scrollToCenter(el: HTMLElement): void {
@@ -847,7 +918,7 @@ export class ReviewView extends ItemView {
     if (this.reviewScope?.kind === "card") return;
     const mf = this.reviewScope ? undefined : activeModuleFilter(this.app, this.plugin.settings.cardsFolder, this.moduleFilter);
     const nf = this.reviewScope?.kind === "note" ? this.reviewScope.value : undefined;
-    const files = this.filterByScope(getAllCards(this.app, this.plugin.settings.cardsFolder, mf, nf, true));
+    const files = this.filterByScope(getAllCards(this.app, this.plugin.settings.cardsFolder, mf, nf, true, this.blockedNotes));
     const unwritten: ReviewItem[] = [];
     for (const file of files) {
       let variants: QAVariant[] = [];

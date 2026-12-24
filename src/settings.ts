@@ -48,6 +48,8 @@ export interface IrisCardsSettings {
   reviewModuleFilter: string[];
   // Review view — persisted exercise-type filter (empty = all types).
   reviewTypeFilter: string[];
+  // Review view — vault paths of notes whose cards are kept out of review.
+  reviewBlockedNotes: string[];
   // Internal
   // Last-used type chip in the card-authoring form, restored on next open.
   authorLastType: string;
@@ -84,6 +86,7 @@ export const DEFAULT_SETTINGS: IrisCardsSettings = {
   fsrsAutoOptimize: true,
   reviewModuleFilter: [],
   reviewTypeFilter: [],
+  reviewBlockedNotes: [],
   authorLastType: "qa",
   hotkeysConfiguredV4: false,
   displayTitleBackfillV1: false,

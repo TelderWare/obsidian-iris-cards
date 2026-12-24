@@ -149,6 +149,13 @@ export default class IrisCardsPlugin extends Plugin {
     const invalidateCache = (file: unknown) => { if (file instanceof TFile) this.qaCache.delete(file.path); };
     this.registerEvent(this.app.vault.on("modify", invalidateCache));
     this.registerEvent(this.app.vault.on("delete", invalidateCache));
+    // Blocked notes are kept by path: follow a blocked note when it's renamed.
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+      const i = this.settings.reviewBlockedNotes.indexOf(oldPath);
+      if (i < 0) return;
+      this.settings.reviewBlockedNotes[i] = file.path;
+      void this.saveSettings();
+    }));
 
     // Right-click in the file explorer (and other file menus): start a
     // filtered practice review of the note's, folder's, or card's cards.
@@ -432,7 +439,7 @@ export default class IrisCardsPlugin extends Plugin {
     // us skip the folder scan. Without a hint we recompute from the metadata cache.
     const mf = activeModuleFilter(this.app, this.settings.cardsFolder, this.settings.reviewModuleFilter);
     const count = knownCount
-      ?? countDueFromCache(this.app, this.settings.cardsFolder, 0, this.settings.desiredRetention, mf);
+      ?? countDueFromCache(this.app, this.settings.cardsFolder, 0, this.settings.desiredRetention, mf, new Set(this.settings.reviewBlockedNotes));
     syncFlashcardTask(this.app, count, estimateDueMinutes(this.app, this.settings.cardsFolder, count, mf));
     if (!this.ribbonIconEl) return;
     if (pos !== "off" && count > 0) {

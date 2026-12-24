@@ -91,9 +91,10 @@ export class AudioReviewView extends ItemView {
 
   private loadQueue(): void {
     const mf = activeModuleFilter(this.app, this.plugin.settings.cardsFolder, this.plugin.settings.reviewModuleFilter);
+    const blocked = new Set(this.plugin.settings.reviewBlockedNotes);
     this.dueCards = this.infiniteMode
-      ? getAllCards(this.app, this.plugin.settings.cardsFolder, mf, undefined, true)
-      : getDueCards(this.app, this.plugin.settings.cardsFolder, 0, mf, this.plugin.settings.desiredRetention);
+      ? getAllCards(this.app, this.plugin.settings.cardsFolder, mf, undefined, true, blocked)
+      : getDueCards(this.app, this.plugin.settings.cardsFolder, 0, mf, this.plugin.settings.desiredRetention, undefined, blocked);
     this.sessionShowCount.clear();
     this.committedNextPath = null;
   }

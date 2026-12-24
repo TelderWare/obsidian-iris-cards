@@ -387,6 +387,31 @@ export function getParentNoteName(fm: Record<string, unknown> | undefined): stri
   return (m ? m[1] : v).trim() || undefined;
 }
 
+/**
+ * Whether a card's parent note is one the user blocked from review. Blocked
+ * notes are stored as vault paths, so the card's `parent-note` link is
+ * resolved before comparing.
+ */
+export function isFromBlockedNote(app: App, file: TFile, fm: Record<string, unknown> | undefined, blocked?: Set<string>): boolean {
+  if (!blocked || blocked.size === 0) return false;
+  const parent = getParentNoteName(fm);
+  if (!parent) return false;
+  const dest = app.metadataCache.getFirstLinkpathDest(parent, file.path);
+  return !!dest && blocked.has(dest.path);
+}
+
+/** Every note that has at least one card, by name. */
+export function getCardParentNotes(app: App, cardsFolder: string): TFile[] {
+  const out = new Map<string, TFile>();
+  forEachCard(app, cardsFolder, (file, fm) => {
+    const parent = getParentNoteName(fm);
+    if (!parent) return;
+    const dest = app.metadataCache.getFirstLinkpathDest(parent, file.path);
+    if (dest) out.set(dest.path, dest);
+  });
+  return [...out.values()].sort((a, b) => a.basename.localeCompare(b.basename));
+}
+
 function getParentModule(app: App, fm: Record<string, unknown> | undefined): string | undefined {
   // Most cards have `module:` set directly at creation. Fall back to walking
   // the parent-note chain for older cards that predate that field.
@@ -437,11 +462,12 @@ export function isNewCardReady(file: TFile, offsetDays = 0): boolean {
   return Date.now() + offsetDays * MS_PER_DAY >= firstDue;
 }
 
-export function getDueCards(app: App, cardsFolder: string, offsetDays = 0, moduleFilter?: Set<string>, desiredRetention = 0.9, noteFilter?: string): TFile[] {
+export function getDueCards(app: App, cardsFolder: string, offsetDays = 0, moduleFilter?: Set<string>, desiredRetention = 0.9, noteFilter?: string, blockedNotes?: Set<string>): TFile[] {
   const scored: { file: TFile; overdueRatio: number }[] = [];
   forEachCard(app, cardsFolder, (file, fm) => {
     if (fm?.["all-suspended"]) return;
     if (fm?.["waiting"]) return;
+    if (isFromBlockedNote(app, file, fm, blockedNotes)) return;
     if (noteFilter) {
       const parent = getParentNoteName(fm);
       if (parent !== noteFilter) return;
@@ -583,11 +609,12 @@ export function weightedForgettingPick(app: App, pool: TFile[], showCount: Map<s
   return picked;
 }
 
-export function getAllCards(app: App, cardsFolder: string, moduleFilter?: Set<string>, noteFilter?: string, excludeWaiting = false): TFile[] {
+export function getAllCards(app: App, cardsFolder: string, moduleFilter?: Set<string>, noteFilter?: string, excludeWaiting = false, blockedNotes?: Set<string>): TFile[] {
   const cards: TFile[] = [];
   forEachCard(app, cardsFolder, (file, fm) => {
     if (fm?.["all-suspended"]) return;
     if (excludeWaiting && fm?.["waiting"]) return;
+    if (isFromBlockedNote(app, file, fm, blockedNotes)) return;
     if (noteFilter) {
       const parent = getParentNoteName(fm);
       if (parent !== noteFilter) return;
@@ -601,11 +628,12 @@ export function getAllCards(app: App, cardsFolder: string, moduleFilter?: Set<st
   return cards;
 }
 
-export function countDueFromCache(app: App, cardsFolder: string, offsetDays = 0, desiredRetention = 0.9, moduleFilter?: Set<string>): number {
+export function countDueFromCache(app: App, cardsFolder: string, offsetDays = 0, desiredRetention = 0.9, moduleFilter?: Set<string>, blockedNotes?: Set<string>): number {
   let count = 0;
   forEachCard(app, cardsFolder, (file, fm) => {
     if (fm?.["all-suspended"]) return;
     if (fm?.["waiting"]) return;
+    if (isFromBlockedNote(app, file, fm, blockedNotes)) return;
     if (moduleFilter && moduleFilter.size > 0) {
       const mod = getParentModule(app, fm);
       if (!mod || !moduleFilter.has(mod)) return;
