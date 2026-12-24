@@ -20,18 +20,33 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_RETRIES = 2;
 const INITIAL_BACKOFF_MS = 1_000;
 
-function apiHeaders(apiKey: string) {
-  return {
+function apiHeaders(apiKey: string, betas?: string[]) {
+  const headers: Record<string, string> = {
     "Content-Type": "application/json",
     "x-api-key": apiKey,
     "anthropic-version": API_VERSION,
   };
+  if (betas?.length) headers["anthropic-beta"] = betas.join(",");
+  return headers;
 }
 
 async function apiRequest(apiKey: string, body: object, relayPriority?: number): Promise<Record<string, unknown>> {
   // Route through Iris Relay when available
   const relay = (_app as any)?.irisRelay;
   if (relay) return relay.request(body, { priority: relayPriority, callerId: "iris-cards:generate" });
+  return postMessages(apiKey, body);
+}
+
+/**
+ * POST one Messages API request straight to Anthropic, retrying rate limits,
+ * server errors and timeouts with backoff. Plain requestUrl rather than the
+ * SDK: the SDK was most of the plugin's code and slowed Obsidian's start-up.
+ */
+export async function postMessages(
+  apiKey: string, body: object,
+  opts: { betas?: string[]; timeoutMs?: number } = {},
+): Promise<Record<string, unknown>> {
+  const timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
 
   let lastError: Error | null = null;
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
@@ -43,12 +58,12 @@ async function apiRequest(apiKey: string, body: object, relayPriority?: number):
         requestUrl({
           url: API_URL,
           method: "POST",
-          headers: apiHeaders(apiKey),
+          headers: apiHeaders(apiKey, opts.betas),
           body: JSON.stringify(body),
           throw: false,
         }),
         new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("Request timed out")), REQUEST_TIMEOUT_MS),
+          setTimeout(() => reject(new Error("Request timed out")), timeoutMs),
         ),
       ]);
       if (response.status === 429 || response.status >= 500) {

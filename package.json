@@ -7,12 +7,10 @@
     "build": "tsc -noEmit -skipLibCheck && node esbuild.config.mjs production"
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "@types/node": "^20.0.0",
     "esbuild": "^0.21.0",
     "obsidian": "latest",
     "typescript": "^5.4.0"
-  },
-  "dependencies": {
-    "@anthropic-ai/sdk": "^1.17.0"
   }
 }

@@ -1,43 +1,18 @@
-import Anthropic from "@anthropic-ai/sdk";
-import { requestUrl } from "obsidian";
-import { getRelay } from "../api/client";
+import type Anthropic from "@anthropic-ai/sdk";
+import { getRelay, postMessages } from "../api/client";
 
 /**
- * How the agent reaches Claude: the official SDK with the user's own key, or
- * the Iris Router relay when it's mounted (the relay takes a Messages API body
- * and returns the response JSON).
+ * How the agent reaches Claude: a direct Messages API call with the user's own
+ * key, or the Iris Router relay when it's mounted (the relay takes a Messages
+ * API body and returns the response JSON).
  *
- * The SDK goes over Obsidian's requestUrl rather than the renderer's fetch:
- * requestUrl isn't subject to CORS, and it's what works on mobile.
+ * Only the SDK's types are used. Its code is left out of the bundle: it was
+ * nearly two-thirds of main.js, and Obsidian parsed all of it at start-up.
  */
 
-let cached: { key: string; client: Anthropic } | null = null;
-
-/** fetch() over requestUrl. Bodies arrive whole, which is fine: the agent
- * makes plain (non-streaming) requests. */
-const obsidianFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-  const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-  const headers: Record<string, string> = {};
-  new Headers(init?.headers).forEach((v, k) => { headers[k] = v; });
-  const res = await requestUrl({
-    url,
-    method: init?.method ?? "GET",
-    headers,
-    body: typeof init?.body === "string" ? init.body : undefined,
-    throw: false,
-  });
-  return new Response(res.arrayBuffer, { status: res.status, headers: res.headers });
-};
-
-function client(apiKey: string): Anthropic {
-  if (cached?.key !== apiKey) {
-    cached = {
-      key: apiKey,
-      client: new Anthropic({ apiKey, fetch: obsidianFetch as typeof fetch, dangerouslyAllowBrowser: true }),
-    };
-  }
-  return cached.client;
-}
+/** Agent turns think and call tools, so they get far longer than the 30 s a
+ * one-shot generation call does (the SDK's own default is ten minutes). */
+const AGENT_TIMEOUT_MS = 10 * 60_000;
 
 export type AgentRequest = Omit<Anthropic.Beta.MessageCreateParamsNonStreaming, "betas">;
 
@@ -52,9 +27,10 @@ export async function sendMessage(apiKey: string, body: AgentRequest, relayPrior
     return relay.request(body, { priority: relayPriority, callerId: "iris-cards:agent" });
   }
   if (!apiKey) throw new Error("No Anthropic API key and no relay.");
-  return client(apiKey).beta.messages.create({
-    ...body,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
-  } as Anthropic.Beta.MessageCreateParamsNonStreaming);
+  const res = await postMessages(
+    apiKey,
+    { ...body, fallbacks: "default" },
+    { betas: ["server-side-fallback-2026-07-01"], timeoutMs: AGENT_TIMEOUT_MS },
+  );
+  return res as unknown as Anthropic.Beta.BetaMessage;
 }
