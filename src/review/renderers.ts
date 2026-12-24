@@ -1,4 +1,4 @@
-import { type App, type Component, Component as ComponentImpl, Menu, Modal, Platform, TFile, MarkdownRenderer, View, setIcon } from "obsidian";
+import { type App, type Component, Component as ComponentImpl, Menu, Modal, TFile, MarkdownRenderer, View, setIcon } from "obsidian";
 import type IrisCardsPlugin from "../main";
 import { type ParsedQA, type QAVariant, type ExerciseType } from "../types/exercises";
 import { parseQABlock } from "../types/qa-block";
@@ -325,16 +325,6 @@ class CardController {
     if (this.interactive) el?.focus();
   }
 
-  /**
-   * Autofocus when a card first renders. Skipped on mobile: focusing an input
-   * pops the virtual keyboard the moment the card appears, which shoves the
-   * question off-screen before it can be read. Mid-flow focus (advancing to
-   * the next field while already typing) still uses `focus`.
-   */
-  focusInitial(el: HTMLElement | null | undefined): void {
-    if (!Platform.isMobile) this.focus(el);
-  }
-
   /** True once a terminal verdict has been recorded. */
   get done(): boolean { return this.settled; }
 
@@ -654,7 +644,7 @@ async function renderManualReveal(
         if (controller.interactive) scrollActionsIntoView(rating);
       });
     }
-    controller.focusInitial(input);
+    controller.focus(input);
   }
 }
 
@@ -720,7 +710,7 @@ async function renderInputCard(a: RenderArgs, opts: InputOpts): Promise<void> {
   const markingEl = card.createDiv({ cls: "iris-marking" });
   controller.prerenderRating();
 
-  controller.focusInitial(input);
+  controller.focus(input);
 
   const showResult = (correct: boolean) => {
     dontKnowRow.remove();
@@ -1530,7 +1520,7 @@ async function renderList(a: RenderArgs): Promise<void> {
   const markingEl = card.createDiv({ cls: "iris-marking" });
   controller.prerenderRating();
 
-  controller.focusInitial(inputs[0]);
+  controller.focus(inputs[0]);
 
   const submit = async () => {
     if (!controller.begin()) return;
@@ -2100,10 +2090,7 @@ async function renderMultiStep(a: RenderArgs): Promise<void> {
     controller.on(input, "input", () => {
       if (!revealed && normalizeAnswer(input.value.trim()) === normalizeAnswer(step.answer)) void reveal();
     });
-    // First step follows the initial-autofocus rule; later steps keep focus
-    // flowing since the user is already typing.
-    if (i === 0) controller.focusInitial(input);
-    else controller.focus(input);
+    controller.focus(input);
   };
 
   await showStep(0);
@@ -2342,4 +2329,5 @@ export async function renderCurrentCard(
   addCardMenu(card, items);
 
   view.scrollToCenter(card);
+  view.showQuestionAboveKeyboard(card);
 }

@@ -1,4 +1,4 @@
-﻿import { ItemView, MarkdownRenderer, Notice, TFile, TFolder, WorkspaceLeaf, setIcon } from "obsidian";
+﻿import { ItemView, MarkdownRenderer, Notice, Platform, TFile, TFolder, WorkspaceLeaf, setIcon } from "obsidian";
 import type IrisCardsPlugin from "../main";
 import { activeModuleFilter, getDueCards, getAllCards, getModules, getParentNoteName, cardHasTag, cardForgettingScore, easeIntoQueue, getWaitingGroups } from "../scheduler";
 import { playFeedbackSound, playYaySound } from "./feedback-sound";
@@ -112,6 +112,8 @@ export class ReviewView extends ItemView {
   currentVariant: QAVariant | null = null;
   peekedAnswer = false;
   scrollAnimId = 0;
+  /** Stops watching for the mobile keyboard opening over the current card. */
+  private stopKeyboardWatch: (() => void) | null = null;
   renderStateCache = new Map<string, Record<string, unknown>>();
 
   constructor(leaf: WorkspaceLeaf, plugin: IrisCardsPlugin) {
@@ -139,6 +141,7 @@ export class ReviewView extends ItemView {
   }
 
   async onClose(): Promise<void> {
+    this.stopKeyboardWatch?.();
     this.plugin.reviewViews.delete(this);
     this.clearDoneCheck();
     this.layoutReady = false;
@@ -591,6 +594,7 @@ export class ReviewView extends ItemView {
     // If the bottom of a card turns out to be genuinely unreachable behind the
     // keyboard, fix it with layout (the scroll body owning its own height) and
     // never with a scroll or reflow driven by viewport events while typing.
+    // (showQuestionAboveKeyboard scrolls only before the first keystroke.)
   }
 
   /**
@@ -719,7 +723,42 @@ export class ReviewView extends ItemView {
     el.querySelector<HTMLElement>(".iris-progress-fill")!.style.width = `${total > 0 ? (done / total) * 100 : 0}%`;
   }
 
+  /**
+   * On mobile a new card focuses its answer box, and the keyboard that opens
+   * can push the question out of view. Bring it back when the pane shrinks,
+   * but only until the first keystroke: scrolling while a word is being
+   * composed garbles the typed text (see ensureLayout). A touch on the card
+   * also ends it, so it never fights a manual scroll.
+   */
+  showQuestionAboveKeyboard(card: HTMLElement): void {
+    this.stopKeyboardWatch?.();
+    const body = this.scrollBody;
+    if (!Platform.isMobile || !body) return;
+
+    let height = body.clientHeight;
+    const observer = new ResizeObserver(() => {
+      const shrunk = body.clientHeight < height;
+      height = body.clientHeight;
+      const focused = document.activeElement;
+      if (shrunk && focused instanceof HTMLInputElement && card.contains(focused)) this.scrollToCenter(card);
+    });
+    const events = ["keydown", "beforeinput", "compositionstart", "touchmove"];
+    const stop = () => {
+      observer.disconnect();
+      for (const type of events) card.removeEventListener(type, onUserInput, true);
+      this.stopKeyboardWatch = null;
+    };
+    const onUserInput = () => {
+      stop();
+      this.scrollAnimId++; // cancel a scroll that's still animating
+    };
+    for (const type of events) card.addEventListener(type, onUserInput, { capture: true, passive: true });
+    observer.observe(body);
+    this.stopKeyboardWatch = stop;
+  }
+
   renderDoneCard(): void {
+    this.stopKeyboardWatch?.();
     this.writingQuestions = false;
     this.currentItem = null;
     this.clearDoneCheck();
