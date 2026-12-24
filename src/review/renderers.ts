@@ -57,7 +57,7 @@ class PeekModal extends Modal {
     this.setTitle(this.file.basename);
     const { contentEl } = this;
     contentEl.addClass("iris-peek-modal");
-    const body = contentEl.createDiv({ cls: "iris-peek-content" });
+    const body = contentEl.createDiv({ cls: "iris-peek-content markdown-rendered" });
     const content = await this.app.vault.cachedRead(this.file);
     await MarkdownRenderer.render(this.app, content, body, this.file.path, this.component);
   }
@@ -524,6 +524,17 @@ interface RenderArgs {
 // ─── Shared Rendering Primitives ────────────────────────────────────────
 
 /**
+ * Render card markdown the way Obsidian's reading view does: inside a
+ * `markdown-rendered` block, so it picks up the theme's reading typography,
+ * and resolved against the card's own file, so [[links]] and ![[embeds]]
+ * find their targets.
+ */
+function renderMd(a: RenderArgs, md: string, el: HTMLElement): Promise<void> {
+  el.addClass("markdown-rendered");
+  return MarkdownRenderer.render(a.view.app, md, el, a.cardFile.path, a.view);
+}
+
+/**
  * Manual (self-graded) mode: question -> [optional text input] -> reveal answer
  * -> Again/Hard/Good/Easy buttons.
  *
@@ -544,7 +555,7 @@ async function renderManualReveal(
   const { view, card, controller, answer } = a;
   if (typeof question === "string") {
     const questionSection = card.createDiv({ cls: "iris-question" });
-    await MarkdownRenderer.render(view.app, question, questionSection.createDiv(), "", view);
+    await renderMd(a, question, questionSection.createDiv());
   } else {
     card.appendChild(question);
   }
@@ -566,7 +577,7 @@ async function renderManualReveal(
   }
 
   const answerSection = card.createDiv({ cls: "iris-answer iris-hidden" });
-  await MarkdownRenderer.render(view.app, answerMd, answerSection.createDiv(), "", view);
+  await renderMd(a, answerMd, answerSection.createDiv());
 
   const typedAnswer = () => input?.value.trim() || undefined;
 
@@ -658,7 +669,7 @@ async function renderInputCard(a: RenderArgs, opts: InputOpts): Promise<void> {
     card.appendChild(opts.questionEl);
   } else {
     const questionSection = card.createDiv({ cls: "iris-question" });
-    await MarkdownRenderer.render(view.app, opts.questionMd!, questionSection.createDiv(), "", view);
+    await renderMd(a, opts.questionMd!, questionSection.createDiv());
   }
 
   const inputSection = card.createDiv({ cls: "iris-user-answer" });
@@ -934,7 +945,7 @@ interface ChoiceOpts {
 async function renderChoiceCard(a: RenderArgs, opts: ChoiceOpts): Promise<void> {
   const { view, card, controller } = a;
   const questionSection = card.createDiv({ cls: "iris-question" });
-  await MarkdownRenderer.render(view.app, opts.questionMd, questionSection.createDiv(), "", view);
+  await renderMd(a, opts.questionMd, questionSection.createDiv());
 
   const optionsSection = card.createDiv({ cls: `iris-mc-options${opts.optionsCls ? " " + opts.optionsCls : ""}` });
 
@@ -1096,11 +1107,7 @@ async function renderRankOrder(a: RenderArgs, r: { property: string; items: stri
   const dirLabel = asc ? "least → most" : "most → least";
 
   const questionSection = card.createDiv({ cls: "iris-question" });
-  await MarkdownRenderer.render(
-    view.app,
-    `**Place in order of ${r.property}** (${dirLabel}) — click in order:`,
-    questionSection.createDiv(), "", view,
-  );
+  await renderMd(a, `**Place in order of ${r.property}** (${dirLabel}) — click in order:`, questionSection.createDiv());
 
   const optionsSection = card.createDiv({ cls: "iris-mc-options iris-series-options" });
   const picked: number[] = [];
@@ -1135,7 +1142,7 @@ async function renderRankOrder(a: RenderArgs, r: { property: string; items: stri
 
       const answerSection = card.createDiv({ cls: "iris-answer" });
       const correctMd = `**${dirLabel}:** ${expected.map(i => r.items[i]).join(" → ")}`;
-      await MarkdownRenderer.render(view.app, correctMd, answerSection.createDiv(), "", view);
+      await renderMd(a, correctMd, answerSection.createDiv());
 
       await controller.resolve(correct);
     });
@@ -1292,24 +1299,16 @@ async function renderSolveEquation(a: RenderArgs): Promise<void> {
   const questionEl = createDiv({ cls: "iris-question iris-solve-question" });
 
   const problemEl = questionEl.createDiv({ cls: "iris-solve-problem" });
-  await MarkdownRenderer.render(view.app, se.problem, problemEl, "", view);
+  await renderMd(a, se.problem, problemEl);
 
   const knownsEl = questionEl.createDiv({ cls: "iris-solve-knowns" });
   for (const k of se.knowns) {
     const row = knownsEl.createDiv({ cls: "iris-solve-known" });
-    await MarkdownRenderer.render(
-      view.app,
-      `**${k.name}** (*${k.symbol}*) = ${values[k.symbol]} ${k.units}`,
-      row, "", view,
-    );
+    await renderMd(a, `**${k.name}** (*${k.symbol}*) = ${values[k.symbol]} ${k.units}`, row);
   }
 
   const targetEl = questionEl.createDiv({ cls: "iris-solve-target" });
-  await MarkdownRenderer.render(
-    view.app,
-    `**Solve for:** ${se.target.name} (*${se.target.symbol}*) in ${se.target.units}`,
-    targetEl, "", view,
-  );
+  await renderMd(a, `**Solve for:** ${se.target.name} (*${se.target.symbol}*) in ${se.target.units}`, targetEl);
 
   await renderInputCard(a, {
     questionEl,
@@ -1336,7 +1335,7 @@ async function renderOrderSteps(a: RenderArgs): Promise<void> {
   if (os.steps.length < 2) throw new CardRenderError("Not enough steps to order.");
 
   const questionSection = card.createDiv({ cls: "iris-question" });
-  await MarkdownRenderer.render(view.app, `**Order the steps:** ${os.title}`, questionSection.createDiv(), "", view);
+  await renderMd(a, `**Order the steps:** ${os.title}`, questionSection.createDiv());
 
   const listEl = card.createDiv({ cls: "iris-order-list" });
   const rs = view.getRenderState(cardFile, variant);
@@ -1475,7 +1474,7 @@ async function renderOrderSteps(a: RenderArgs): Promise<void> {
 
     const answerSection = card.createDiv({ cls: "iris-answer" });
     const correctMd = os.steps.map((s, i) => `${i + 1}. ${s}`).join("\n");
-    await MarkdownRenderer.render(view.app, correctMd, answerSection.createDiv(), "", view);
+    await renderMd(a, correctMd, answerSection.createDiv());
 
     const markingEl = card.createDiv({ cls: "iris-marking" });
     markingEl.setText(correct ? (view.peekedAnswer ? "Correct (peeked)" : "Correct") : "Incorrect");
@@ -1498,7 +1497,7 @@ async function renderList(a: RenderArgs): Promise<void> {
   if (l.items.length === 0) throw new CardRenderError("No items in list.");
 
   const questionSection = card.createDiv({ cls: "iris-question" });
-  await MarkdownRenderer.render(view.app, l.prompt, questionSection.createDiv(), "", view);
+  await renderMd(a, l.prompt, questionSection.createDiv());
 
   const inputsEl = card.createDiv({ cls: "iris-list-inputs" });
   const inputs: HTMLInputElement[] = [];
@@ -1783,7 +1782,7 @@ async function renderMatch(a: RenderArgs): Promise<void> {
   }
 
   const questionSection = card.createDiv({ cls: "iris-question" });
-  await MarkdownRenderer.render(view.app, m.prompt, questionSection.createDiv(), "", view);
+  await renderMd(a, m.prompt, questionSection.createDiv());
 
   const rs = view.getRenderState(cardFile, variant);
   // Indices into m.pairs, in the order the right column is displayed.
@@ -2054,15 +2053,11 @@ async function renderMultiStep(a: RenderArgs): Promise<void> {
     const step = steps[i];
     const wrap = stepsEl.createDiv({ cls: "iris-multistep-step" });
     const questionSection = wrap.createDiv({ cls: "iris-question" });
-    await MarkdownRenderer.render(
-      view.app,
-      `**Step ${i + 1} of ${steps.length}:** ${step.question}`,
-      questionSection.createDiv(), "", view,
-    );
+    await renderMd(a, `**Step ${i + 1} of ${steps.length}:** ${step.question}`, questionSection.createDiv());
     const inputSection = wrap.createDiv({ cls: "iris-user-answer" });
     const input = inputSection.createEl("input", { type: "text", cls: "iris-answer-input" });
     const answerSection = wrap.createDiv({ cls: "iris-answer iris-hidden" });
-    await MarkdownRenderer.render(view.app, step.answer, answerSection.createDiv(), "", view);
+    await renderMd(a, step.answer, answerSection.createDiv());
 
     let revealed = false;
     const reveal = async () => {
@@ -2157,7 +2152,7 @@ async function renderErrorFallback(a: RenderArgs, err: unknown): Promise<void> {
     setIcon(showBtn, "eye");
     const answerSection = card.createDiv({ cls: "iris-answer iris-hidden" });
     try {
-      await MarkdownRenderer.render(view.app, answerMd, answerSection.createDiv(), "", view);
+      await renderMd(a, answerMd, answerSection.createDiv());
     } catch {
       answerSection.setText(answerMd);
     }

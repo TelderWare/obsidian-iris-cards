@@ -22,7 +22,7 @@
   min-width: 12px;
   height: 12px;
   padding: 0 2px;
-  border-radius: 6px;
+  border-radius: var(--radius-m);
   background: var(--interactive-accent);
   color: var(--text-on-accent);
   font-size: 8px;
@@ -80,7 +80,7 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  border-radius: 4px;
+  border-radius: var(--radius-s);
   box-shadow: none;
   color: var(--text-muted);
   transition: background-color 150ms ease, color 150ms ease, transform 100ms ease;
@@ -225,7 +225,7 @@
   max-width: 800px;
   width: 100%;
   align-self: center;
-  border-radius: 8px;
+  border-radius: var(--radius-m);
   border: 1px solid var(--background-modifier-border);
   background: var(--background-secondary);
   flex-shrink: 0;
@@ -248,12 +248,12 @@
 .iris-question {
   font-size: 1.4em;
   line-height: 1.5;
-  max-width: 680px;
+  max-width: var(--file-line-width);
   width: 100%;
 }
 
 .iris-answer {
-  max-width: 680px;
+  max-width: var(--file-line-width);
   width: 100%;
   margin-top: 24px;
   padding-top: 16px;
@@ -387,7 +387,7 @@ button.iris-continue-btn {
 
 
 .iris-user-answer {
-  max-width: 680px;
+  max-width: var(--file-line-width);
   width: 100%;
   margin-top: 24px;
   display: flex;
@@ -476,17 +476,17 @@ input.iris-answer-input.iris-answer-input-incorrect {
 
 .iris-flash-correct {
   animation: iris-flash-edge-anim 0.5s ease-out forwards;
-  --flash-color: rgba(0, 200, 80, 0.45);
+  --flash-color: rgba(var(--color-green-rgb), 0.45);
 }
 
 .iris-flash-incorrect {
   animation: iris-flash-edge-anim 0.5s ease-out forwards;
-  --flash-color: rgba(220, 40, 40, 0.4);
+  --flash-color: rgba(var(--color-red-rgb), 0.4);
 }
 
 .iris-flash-record {
   animation: iris-flash-edge-anim 0.5s ease-out forwards;
-  --flash-color: rgba(60, 130, 255, 0.45);
+  --flash-color: rgba(var(--color-blue-rgb), 0.45);
 }
 
 .iris-confetti {
@@ -509,7 +509,7 @@ input.iris-answer-input.iris-answer-input-incorrect {
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  color: rgba(60, 130, 255, 0.4);
+  color: rgba(var(--color-blue-rgb), 0.4);
   pointer-events: none;
   animation: iris-record-icon-anim 0.5s ease-out forwards;
 }
@@ -601,7 +601,7 @@ button.iris-card-icon {
   width: fit-content;
   padding: 12px 20px;
   background: var(--background-primary);
-  border-radius: 6px;
+  border-radius: var(--radius-m);
   margin-bottom: 20px;
 }
 
@@ -670,7 +670,7 @@ button.iris-card-icon {
   padding: 8px 12px;
   background: var(--background-primary);
   border: 2px solid var(--background-modifier-border);
-  border-radius: 6px;
+  border-radius: var(--radius-m);
   cursor: grab;
   user-select: none;
 }
@@ -756,7 +756,7 @@ button.iris-card-icon {
   padding: 8px 12px;
   background: var(--background-primary);
   border: 2px solid var(--background-modifier-border);
-  border-radius: 6px;
+  border-radius: var(--radius-m);
   cursor: pointer;
   user-select: none;
   overflow-wrap: anywhere;
@@ -825,7 +825,7 @@ button.iris-card-icon {
   gap: 8px;
   margin-top: 16px;
   width: 100%;
-  max-width: 680px;
+  max-width: var(--file-line-width);
 }
 
 .iris-mc-option {
@@ -838,7 +838,7 @@ button.iris-card-icon {
   white-space: normal;
   overflow-wrap: break-word;
   border: 1px solid var(--background-modifier-border);
-  border-radius: 8px;
+  border-radius: var(--radius-m);
   background: transparent;
   color: var(--text-normal);
   cursor: pointer;
@@ -854,14 +854,14 @@ button.iris-card-icon {
 }
 
 .iris-mc-option.iris-mc-correct {
-  background: rgba(var(--color-green-rgb, 0, 200, 0), 0.15);
-  border-color: rgba(var(--color-green-rgb, 0, 200, 0), 0.4);
+  background: rgba(var(--color-green-rgb), 0.15);
+  border-color: rgba(var(--color-green-rgb), 0.4);
   opacity: 1;
 }
 
 .iris-mc-option.iris-mc-incorrect {
-  background: rgba(var(--color-red-rgb, 200, 0, 0), 0.15);
-  border-color: rgba(var(--color-red-rgb, 200, 0, 0), 0.4);
+  background: rgba(var(--color-red-rgb), 0.15);
+  border-color: rgba(var(--color-red-rgb), 0.4);
   opacity: 1;
 }
 
@@ -915,7 +915,7 @@ button.iris-appeal-btn {
   border: none;
   box-shadow: none;
   color: var(--text-faint);
-  font-size: 0.85em;
+  font-size: var(--font-smaller);
   cursor: pointer;
   padding: 4px 8px;
 }
@@ -937,7 +937,7 @@ button.iris-appeal-btn:disabled {
 .iris-manual-card-label {
   display: block;
   margin: 12px 0 4px;
-  font-size: 0.85em;
+  font-size: var(--font-smaller);
   font-weight: var(--font-semibold);
   color: var(--text-muted);
 }
@@ -992,7 +992,7 @@ textarea.iris-manual-card-input {
 
 .iris-peek-content::-webkit-scrollbar-thumb {
   background: var(--scrollbar-thumb-bg);
-  border-radius: 4px;
+  border-radius: var(--radius-s);
 }
 
 .iris-peek-content::-webkit-scrollbar-thumb:hover {
@@ -1020,8 +1020,8 @@ textarea.iris-manual-card-input {
 }
 .iris-occlusion-box {
   position: absolute;
-  background: var(--background-modifier-border-hover, #555);
-  border: 1px solid var(--background-modifier-border, #333);
+  background: var(--background-modifier-border-hover);
+  border: 1px solid var(--background-modifier-border);
   pointer-events: none;
 }
 
@@ -1050,7 +1050,7 @@ textarea.iris-manual-card-input {
 }
 .iris-occlusion-editor-status {
   color: var(--text-muted);
-  font-size: 0.9em;
+  font-size: var(--font-small);
 }
 .iris-occlusion-editor-toolbar {
   display: flex;
@@ -1060,7 +1060,7 @@ textarea.iris-manual-card-input {
 }
 .iris-occlusion-editor-help {
   color: var(--text-muted);
-  font-size: 0.85em;
+  font-size: var(--font-smaller);
   flex-basis: 100%;
 }
 .iris-occlusion-editor-stage {
@@ -1102,10 +1102,10 @@ textarea.iris-manual-card-input {
   padding: 0 4px;
   background: var(--interactive-accent);
   color: var(--text-on-accent);
-  font-size: 0.8em;
+  font-size: var(--font-smallest);
   white-space: nowrap;
   pointer-events: none;
-  border-radius: 2px;
+  border-radius: var(--radius-s);
 }
 .iris-occlusion-editor-handle {
   position: absolute;
@@ -1123,7 +1123,7 @@ textarea.iris-manual-card-input {
   left: 0;
   width: max(120px, 100%);
   padding: 2px 6px;
-  font-size: 0.85em;
+  font-size: var(--font-smaller);
   z-index: 3;
 }
 .iris-occlusion-editor-delete {
@@ -1149,7 +1149,7 @@ textarea.iris-manual-card-input {
   gap: 8px;
 }
 .iris-suggest-path {
-  font-size: 0.8em;
+  font-size: var(--font-smallest);
   color: var(--text-muted);
 }
 
@@ -1164,7 +1164,7 @@ textarea.iris-manual-card-input {
 .iris-audio-status {
   text-align: center;
   padding: 8px 16px;
-  font-size: 0.9em;
+  font-size: var(--font-small);
   color: var(--text-muted);
   min-height: 1.5em;
 }
@@ -1197,7 +1197,7 @@ textarea.iris-manual-card-input {
 /* The capture breadcrumb — orientation, not content. Stays put whichever type
    is selected, including when Cloze takes the sentence below it. */
 .iris-author-context {
-  font-size: 0.85em;
+  font-size: var(--font-smaller);
   color: var(--text-faint);
   margin-bottom: 6px;
 }
@@ -1256,7 +1256,7 @@ textarea.iris-author-input {
    of small print under every card you write. */
 .iris-author-hint {
   margin: 2px 0 8px;
-  font-size: 0.8em;
+  font-size: var(--font-smallest);
   color: var(--text-faint);
 }
 
@@ -1322,14 +1322,14 @@ button.iris-author-option-mark.iris-author-option-correct {
 
 .iris-author-step-title {
   margin-bottom: 8px;
-  font-size: 0.85em;
+  font-size: var(--font-smaller);
   font-weight: var(--font-semibold);
   color: var(--text-faint);
 }
 
 .iris-author-error {
   color: var(--text-error);
-  font-size: 0.85em;
+  font-size: var(--font-smaller);
   min-height: 1.2em;
   margin: 4px 0;
 }
@@ -1356,7 +1356,7 @@ button.iris-author-option-mark.iris-author-option-correct {
 select.dropdown.iris-author-type {
   height: auto;
   padding: 4px 22px 4px 8px;
-  font-size: 0.85em;
+  font-size: var(--font-smaller);
   color: var(--text-muted);
   background-color: transparent;
   border: none;
@@ -1369,7 +1369,7 @@ select.dropdown.iris-author-type:hover {
 
 button.iris-author-action {
   padding: 5px 12px;
-  font-size: 0.9em;
+  font-size: var(--font-small);
   color: var(--text-muted);
   background: transparent;
   border: none;
@@ -1415,7 +1415,7 @@ button.iris-cloze-word {
   color: var(--text-normal);
   background: transparent;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--radius-s);
   box-shadow: none;
   cursor: pointer;
 }
@@ -1448,7 +1448,7 @@ textarea.iris-cloze-raw {
 button.iris-cloze-reword {
   margin-left: auto;
   padding: 2px 8px;
-  font-size: 0.8em;
+  font-size: var(--font-smallest);
   color: var(--text-faint);
   background: transparent;
   border: none;
@@ -1476,7 +1476,7 @@ button.iris-cloze-reword:hover {
 button.iris-author-side-remove,
 button.iris-author-add-side {
   padding: 2px 8px;
-  font-size: 0.8em;
+  font-size: var(--font-smallest);
   color: var(--text-faint);
   background: transparent;
   border: none;
@@ -1519,7 +1519,7 @@ button.iris-author-add-side:hover {
 .iris-series-clear {
   margin-top: 10px;
   padding: 4px 12px;
-  font-size: 0.85em;
+  font-size: var(--font-smaller);
   background: transparent;
   color: var(--text-muted);
   border: none;
@@ -1556,7 +1556,7 @@ button.iris-author-add-side:hover {
 
 .iris-waiting-title {
   margin-bottom: 8px;
-  font-size: 0.85em;
+  font-size: var(--font-smaller);
   font-weight: var(--font-semibold);
   color: var(--text-muted);
 }
@@ -1571,14 +1571,14 @@ button.iris-author-add-side:hover {
 }
 
 .iris-waiting-name {
-  font-size: 0.9em;
+  font-size: var(--font-small);
   color: var(--text-normal);
 }
 
 button.iris-waiting-start {
   flex-shrink: 0;
   padding: 4px 12px;
-  font-size: 0.85em;
+  font-size: var(--font-smaller);
   border: 1px solid var(--background-modifier-border);
   color: var(--text-normal);
   background: transparent;
@@ -1593,7 +1593,7 @@ button.iris-waiting-start:hover {
 .iris-group-name-desc {
   margin: 0 0 12px;
   color: var(--text-muted);
-  font-size: 0.9em;
+  font-size: var(--font-small);
 }
 
 input.iris-group-name-input {
@@ -1616,7 +1616,7 @@ input.iris-group-name-input {
 .iris-capture-desc {
   margin: 0 0 12px;
   color: var(--text-muted);
-  font-size: 0.9em;
+  font-size: var(--font-small);
 }
 
 .iris-capture-list-head {
@@ -1625,7 +1625,7 @@ input.iris-group-name-input {
   justify-content: space-between;
   margin-bottom: 4px;
   color: var(--text-muted);
-  font-size: 0.85em;
+  font-size: var(--font-smaller);
 }
 
 .iris-capture-list {
@@ -1662,7 +1662,7 @@ input.iris-group-name-input {
 .iris-capture-item-sub {
   margin-top: 2px;
   color: var(--text-muted);
-  font-size: 0.8em;
+  font-size: var(--font-smallest);
 }
 
 .iris-capture-fact {
@@ -1689,13 +1689,13 @@ input.iris-capture-retry-input {
 
 .iris-capture-item-note {
   flex-shrink: 0;
-  font-size: 0.8em;
+  font-size: var(--font-smallest);
 }
 
 .iris-capture-empty {
   padding: 8px 10px;
   color: var(--text-muted);
-  font-size: 0.9em;
+  font-size: var(--font-small);
 }
 
 .iris-capture-group {
@@ -1709,7 +1709,7 @@ input.iris-capture-group-input {
 .iris-capture-group-desc {
   margin-top: 4px;
   color: var(--text-muted);
-  font-size: 0.85em;
+  font-size: var(--font-smaller);
 }
 
 .iris-capture-footer {
@@ -1732,7 +1732,7 @@ button.iris-capture-link {
   border: none;
   box-shadow: none;
   color: var(--text-accent);
-  font-size: 0.85em;
+  font-size: var(--font-smaller);
   cursor: pointer;
 }
 
@@ -1764,7 +1764,7 @@ button.iris-capture-link:hover {
 .iris-audio-view .iris-audio-question {
   font-size: 1.3em;
   line-height: 1.5;
-  max-width: 680px;
+  max-width: var(--file-line-width);
 }
 
 .iris-audio-view .iris-audio-status {
@@ -1773,6 +1773,6 @@ button.iris-capture-link:hover {
 }
 
 .iris-audio-view .iris-audio-progress {
-  font-size: 0.85em;
+  font-size: var(--font-smaller);
   color: var(--text-faint);
 }
