@@ -1,4 +1,4 @@
-﻿import { ItemView, MarkdownRenderer, Notice, Platform, TFile, TFolder, WorkspaceLeaf, setIcon } from "obsidian";
+﻿import { ItemView, MarkdownRenderer, Menu, Notice, Platform, TFile, TFolder, WorkspaceLeaf, setIcon } from "obsidian";
 import type IrisCardsPlugin from "../main";
 import { activeModuleFilter, getDueCards, getAllCards, getModules, getParentNoteName, cardHasTag, cardForgettingScore, easeIntoQueue, getWaitingGroups } from "../scheduler";
 import { playFeedbackSound, playYaySound } from "./feedback-sound";
@@ -102,8 +102,9 @@ export class ReviewView extends ItemView {
   private lastShownVariants = new Map<string, QAVariant>();
   /** True while a rating or a step is moving the queue. */
   private queueBusy = false;
-  private backBtn: HTMLButtonElement | null = null;
-  private forwardBtn: HTMLButtonElement | null = null;
+  private backBtn: HTMLElement | null = null;
+  private forwardBtn: HTMLElement | null = null;
+  private filterBtn: HTMLElement | null = null;
   private progressEl: HTMLElement | null = null;
   scrollBody: HTMLDivElement | null = null;
   layoutReady = false;
@@ -137,6 +138,7 @@ export class ReviewView extends ItemView {
 
   async onOpen(): Promise<void> {
     this.plugin.reviewViews.add(this);
+    if (!this.backBtn) this.addHeaderActions();
     await this.loadDueCards();
   }
 
@@ -268,7 +270,7 @@ export class ReviewView extends ItemView {
       await this.showNextCard();
     } finally {
       this.queueBusy = false;
-      this.updateNavButtons();
+      this.updateCardNavButtons();
     }
   }
 
@@ -281,9 +283,14 @@ export class ReviewView extends ItemView {
     return null;
   }
 
-  private updateNavButtons(): void {
-    if (this.backBtn) this.backBtn.disabled = this.backStack.length === 0;
-    if (this.forwardBtn) this.forwardBtn.disabled = !this.canGoForward();
+  private updateCardNavButtons(): void {
+    const setDisabled = (btn: HTMLElement | null, disabled: boolean) => {
+      if (!btn) return;
+      btn.toggleClass("is-disabled", disabled);
+      btn.setAttr("aria-disabled", String(disabled));
+    };
+    setDisabled(this.backBtn, this.backStack.length === 0);
+    setDisabled(this.forwardBtn, !this.canGoForward());
   }
 
   /** There's somewhere to go: a step to retrace, another card, or — from a
@@ -456,130 +463,9 @@ export class ReviewView extends ItemView {
     container.empty();
     container.addClass("iris-review");
 
-    // Header
-    const header = container.createDiv({ cls: "iris-header" });
-
-    const headerLeft = header.createDiv({ cls: "iris-header-left" });
-
-    const headerCenter = header.createDiv({ cls: "iris-header-center" });
-
-    const makeNavButton = (icon: string, label: string, onClick: () => Promise<void>) => {
-      const btn = headerCenter.createEl("button", { cls: "iris-toggle clickable-icon", attr: { "aria-label": label } });
-      setIcon(btn, icon);
-      btn.addEventListener("click", () => void onClick());
-      return btn;
-    };
-
-    this.backBtn = makeNavButton("chevron-left", "Previous card", () => this.goBack());
-
-    const makeToggle =(icon: string, title: string, active: boolean, onChange: (v: boolean) => void) => {
-      const btn = headerCenter.createEl("button", { cls: "iris-toggle clickable-icon", attr: { "aria-label": title } });
-      setIcon(btn, icon);
-      btn.toggleClass("is-active", active);
-      btn.addEventListener("click", () => {
-        const next = !btn.hasClass("is-active");
-        btn.toggleClass("is-active", next);
-        onChange(next);
-      });
-    };
-
-    makeToggle("volume-2", "Sound", this.plugin.settings.soundFeedback, async (v) => {
-      await this.plugin.updateSetting("soundFeedback", v);
-    });
-
-    makeToggle("zap", "Flash", this.plugin.settings.flashFeedback, async (v) => {
-      await this.plugin.updateSetting("flashFeedback", v);
-    });
-
-    if (this.plugin.settings.aiFeatures) {
-      makeToggle("brain-circuit", "LLM marking", this.plugin.settings.autoMark, async (v) => {
-        await this.plugin.updateSetting("autoMark", v);
-        if (this.currentItem && this.currentVariant && this.currentCardEl && this.scrollBody) {
-          if (!this.plugin.settings.anthropicApiKey && !(this.plugin.app as any).irisRelay) return;
-          this.currentCardEl.remove();
-          await renderCurrentCard(this, this.scrollBody, this.currentItem.file, this.currentVariant);
-        }
-      });
-    }
-
-    // Audio-only review is its own process (see audio-view.ts / the
-    // "Audio review" command) — no toggle here.
-
-    // Infinite mode toggle. Queue order is driven by FSRS forgetting-priority
-    // sampling (see pickByPriority) — no further configuration needed.
-    const infBtn = headerCenter.createEl("button", { cls: "iris-toggle clickable-icon", attr: { "aria-label": "Infinite mode" } });
-    setIcon(infBtn, "infinity");
-    infBtn.toggleClass("is-active", this.infiniteMode);
-    infBtn.addEventListener("click", async () => {
-      this.infiniteMode = !this.infiniteMode;
-      infBtn.toggleClass("is-active", this.infiniteMode);
-      this.shownVariants.clear();
-      this.layoutReady = false;
-      await this.loadDueCards();
-    });
-
-    this.forwardBtn = makeNavButton("chevron-right", "Next card", () => this.goForward());
-
-    // Module filter — icon button with floating panel attached to document.body (JS-positioned to sidestep parent CSS issues)
-    const modules = getModules(this.app, this.plugin.settings.cardsFolder);
-    if (modules.length > 0) {
-      this.makeFilterButton(headerLeft, {
-        icon: "list-filter",
-        label: "Filter by module",
-        idPrefix: "iris-mod",
-        items: modules.map(m => ({ value: m.code, label: m.name })),
-        selected: this.moduleFilter,
-        onChange: async () => {
-          this.plugin.settings.reviewModuleFilter = [...this.moduleFilter];
-          await this.plugin.saveSettings();
-          this.layoutReady = false;
-          await this.loadDueCards();
-        },
-      });
-    }
-
-    // Question-type filter — same floating-panel pattern over the exercise types.
-    this.makeFilterButton(headerLeft, {
-      icon: "shapes",
-      label: "Filter by question type",
-      idPrefix: "iris-type",
-      items: EXERCISE_TYPES.map(t => ({ value: t, label: exerciseTypeLabel(t) })),
-      selected: this.typeFilter,
-      onChange: async () => {
-        this.plugin.settings.reviewTypeFilter = [...this.typeFilter];
-        await this.plugin.saveSettings();
-        this.layoutReady = false;
-        await this.loadDueCards();
-      },
-    });
-
-    const headerRight = header.createDiv({ cls: "iris-header-right" });
-
-    const libraryBtn = headerRight.createEl("button", {
-      cls: "iris-toggle clickable-icon",
-      attr: { "aria-label": "Card library" },
-    });
-    setIcon(libraryBtn, "book-open");
-    libraryBtn.addEventListener("click", () => {
-      void openCardLibrary(this.plugin);
-    });
-
-    // Cache clear strips stored QA blocks so the AI can regenerate them. With
-    // AI off there is no regeneration — the button would just destroy
-    // hand-written cards — so it only exists when AI features are on.
-    if (this.plugin.settings.aiFeatures) {
-      const clearCache = headerRight.createEl("button", {
-        cls: "iris-toggle clickable-icon",
-        attr: { "aria-label": "Clear question cache" },
-      });
-      setIcon(clearCache, "trash-2");
-      clearCache.addEventListener("click", async () => {
-        this.plugin.qaCache.clear();
-        await this.plugin.cardStore.stripAllQABlocks(this.plugin.settings.cardsFolder);
-      });
-    }
-
-    // Scrollable body
+    // The controls live in the pane's own header (addHeaderActions) and its
+    // "More options" menu (onPaneMenu), like Obsidian's built-in views — the
+    // content area is just the cards.
     this.progressEl = container.createDiv({ cls: "iris-progress", attr: { role: "progressbar", "aria-valuemin": "0" } });
     this.progressEl.createDiv({ cls: "iris-progress-fill" });
     this.scrollBody = container.createDiv({ cls: "iris-scroll-body" });
@@ -597,86 +483,176 @@ export class ReviewView extends ItemView {
     // (showQuestionAboveKeyboard scrolls only before the first keystroke.)
   }
 
+  /** How far through the queue this session is. Hidden where there's no end to
+   * measure against: infinite mode, writing sessions, or a single card. */
+  private updateProgress(): void {
+    const el = this.progressEl;
+    if (!el) return;
+    // A reviewed card being revisited is in the queue but isn't left to do.
+    const left = new Set(this.dueCards.map(itemKey).filter(k => !this.reviewedKeys.has(k)));
+    const done = [...this.finishedKeys].filter(k => !left.has(k)).length;
+    const total = done + left.size;
+    el.toggleClass("iris-hidden", this.infiniteMode || this.writingQuestions || total < 2);
+    el.setAttr("aria-valuemax", String(total));
+    el.setAttr("aria-valuenow", String(done));
+    el.setAttr("aria-label", `${done} of ${total} done`);
+    el.querySelector<HTMLElement>(".iris-progress-fill")!.style.width = `${total > 0 ? (done / total) * 100 : 0}%`;
+  }
+
   /**
-   * Icon button with a floating checkbox panel attached to document.body
-   * (JS-positioned to sidestep parent CSS issues). Shared by the module and
-   * question-type filters; `onChange` persists the selection and reloads.
+   * The always-visible controls, as view-header actions. Added once per view:
+   * unlike the content area, the header isn't rebuilt when the queue reloads.
+   * Obsidian puts each new action in front of the earlier ones, so they're
+   * added right-to-left.
    */
-  private makeFilterButton(
-    host: HTMLElement,
-    opts: {
-      icon: string;
-      label: string;
-      idPrefix: string;
-      items: { value: string; label: string }[];
-      selected: Set<string>;
-      onChange: () => Promise<void>;
-    },
-  ): void {
-    const filterBtn = host.createEl("button", { cls: "iris-toggle clickable-icon", attr: { "aria-label": opts.label } });
-    setIcon(filterBtn, opts.icon);
-
-    const updateBtn = () => {
-      filterBtn.toggleClass("iris-toggle-active", opts.selected.size > 0);
-    };
-    updateBtn();
-
-    let panel: HTMLDivElement | null = null;
-    let onMouseDown: ((e: MouseEvent) => void) | null = null;
-    let onKeyDown: ((e: KeyboardEvent) => void) | null = null;
-
-    const closePanel = () => {
-      if (!panel) return;
-      if (onMouseDown) document.removeEventListener("mousedown", onMouseDown, true);
-      if (onKeyDown) document.removeEventListener("keydown", onKeyDown, true);
-      onMouseDown = null;
-      onKeyDown = null;
-      panel.remove();
-      panel = null;
-    };
-
-    const openPanel = () => {
-      const rect = filterBtn.getBoundingClientRect();
-      panel = document.body.createDiv({ cls: "iris-filter-dropdown" }) as HTMLDivElement;
-      panel.style.position = "fixed";
-      panel.style.top = `${rect.bottom + 4}px`;
-      panel.style.left = `${rect.left}px`;
-      panel.style.zIndex = "1000";
-
-      for (const item of opts.items) {
-        const row = panel.createDiv({ cls: "iris-filter-row" });
-        const id = `${opts.idPrefix}-${item.value.replace(/\W+/g, "-")}`;
-        const cb = row.createEl("input", { type: "checkbox", attr: { id } });
-        cb.checked = opts.selected.has(item.value);
-        row.createEl("label", { text: item.label, attr: { for: id } });
-        cb.addEventListener("change", async () => {
-          if (cb.checked) opts.selected.add(item.value);
-          else opts.selected.delete(item.value);
-          updateBtn();
-          await opts.onChange();
-        });
-      }
-
-      onMouseDown = (e: MouseEvent) => {
-        const target = e.target as Node;
-        if (panel && !panel.contains(target) && !filterBtn.contains(target)) {
-          closePanel();
-        }
-      };
-      onKeyDown = (e: KeyboardEvent) => {
-        if (e.key === "Escape") closePanel();
-      };
-      document.addEventListener("mousedown", onMouseDown, true);
-      document.addEventListener("keydown", onKeyDown, true);
-    };
-
-    filterBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (panel) closePanel();
-      else openPanel();
+  private addHeaderActions(): void {
+    this.addAction("book-open", "Card library", () => {
+      void openCardLibrary(this.plugin);
     });
 
-    this.register(() => closePanel());
+    this.filterBtn = this.addAction("list-filter", "Filter questions", (evt) => {
+      this.showCardFilterMenu(evt);
+    });
+    this.updateFilterButton();
+
+    this.forwardBtn = this.addAction("chevron-right", "Next card", () => {
+      if (!this.forwardBtn?.hasClass("is-disabled")) void this.goForward();
+    });
+    this.backBtn = this.addAction("chevron-left", "Previous card", () => {
+      if (!this.backBtn?.hasClass("is-disabled")) void this.goBack();
+    });
+    this.updateCardNavButtons();
+  }
+
+  /** Session toggles and the cache reset, in the pane's "More options" menu. */
+  onPaneMenu(menu: Menu, source: string): void {
+    super.onPaneMenu(menu, source);
+    if (source !== "more-options") return;
+
+    const toggle = (title: string, icon: string, on: boolean, onChange: (v: boolean) => void | Promise<void>) => {
+      menu.addItem(item => item
+        .setSection("iris-review")
+        .setTitle(title)
+        .setIcon(icon)
+        .setChecked(on)
+        .onClick(() => void onChange(!on)));
+    };
+
+    toggle("Infinite mode", "infinity", this.infiniteMode, async () => {
+      this.infiniteMode = !this.infiniteMode;
+      this.shownVariants.clear();
+      this.layoutReady = false;
+      await this.loadDueCards();
+    });
+
+    toggle("Sound", "volume-2", this.plugin.settings.soundFeedback, async (v) => {
+      await this.plugin.updateSetting("soundFeedback", v);
+    });
+
+    toggle("Flash", "zap", this.plugin.settings.flashFeedback, async (v) => {
+      await this.plugin.updateSetting("flashFeedback", v);
+    });
+
+    if (this.plugin.settings.aiFeatures) {
+      toggle("LLM marking", "brain-circuit", this.plugin.settings.autoMark, async (v) => {
+        await this.plugin.updateSetting("autoMark", v);
+        if (this.currentItem && this.currentVariant && this.currentCardEl && this.scrollBody) {
+          if (!this.plugin.settings.anthropicApiKey && !(this.plugin.app as any).irisRelay) return;
+          this.currentCardEl.remove();
+          await renderCurrentCard(this, this.scrollBody, this.currentItem.file, this.currentVariant);
+        }
+      });
+
+      // Cache clear strips stored QA blocks so the AI can regenerate them.
+      // With AI off there is no regeneration — it would just destroy
+      // hand-written cards — so it only exists when AI features are on.
+      menu.addItem(item => item
+        .setSection("danger")
+        .setTitle("Clear question cache")
+        .setIcon("trash-2")
+        .setWarning(true)
+        .onClick(async () => {
+          this.plugin.qaCache.clear();
+          await this.plugin.cardStore.stripAllQABlocks(this.plugin.settings.cardsFolder);
+        }));
+    }
+  }
+
+  /**
+   * Module and question-type filters as one Obsidian menu of checkable items.
+   * A menu closes on every click, so it reopens where it was after each
+   * toggle — picking several modules shouldn't mean reopening it each time.
+   */
+  private showCardFilterMenu(evt: MouseEvent | { x: number; y: number }): void {
+    const pos = evt instanceof MouseEvent ? null : evt;
+    const menu = new Menu();
+
+    const addGroup = (
+      title: string,
+      section: string,
+      items: { value: string; label: string }[],
+      selected: Set<string>,
+      settingKey: "reviewModuleFilter" | "reviewTypeFilter",
+    ) => {
+      menu.addItem(item => item.setSection(section).setTitle(title).setIsLabel(true));
+      for (const it of items) {
+        menu.addItem(item => item
+          .setSection(section)
+          .setTitle(it.label)
+          .setChecked(selected.has(it.value))
+          .onClick(async () => {
+            if (selected.has(it.value)) selected.delete(it.value);
+            else selected.add(it.value);
+            this.updateFilterButton();
+            this.showCardFilterMenu(at);
+            this.plugin.settings[settingKey] = [...selected];
+            await this.plugin.saveSettings();
+            this.layoutReady = false;
+            await this.loadDueCards();
+          }));
+      }
+    };
+
+    const modules = getModules(this.app, this.plugin.settings.cardsFolder);
+    if (modules.length > 0) {
+      addGroup("Modules", "iris-modules", modules.map(m => ({ value: m.code, label: m.name })), this.moduleFilter, "reviewModuleFilter");
+    }
+    addGroup(
+      "Question types", "iris-types",
+      EXERCISE_TYPES.map(t => ({ value: t, label: exerciseTypeLabel(t) })),
+      this.typeFilter, "reviewTypeFilter",
+    );
+
+    if (this.moduleFilter.size + this.typeFilter.size > 0) {
+      menu.addItem(item => item
+        .setSection("iris-clear")
+        .setTitle("Clear filters")
+        .setIcon("x")
+        .onClick(async () => {
+          this.moduleFilter.clear();
+          this.typeFilter.clear();
+          this.updateFilterButton();
+          this.plugin.settings.reviewModuleFilter = [];
+          this.plugin.settings.reviewTypeFilter = [];
+          await this.plugin.saveSettings();
+          this.layoutReady = false;
+          await this.loadDueCards();
+        }));
+    }
+
+    let at: { x: number; y: number };
+    if (pos) {
+      at = pos;
+    } else {
+      const rect = (this.filterBtn ?? (evt as MouseEvent).target as HTMLElement).getBoundingClientRect();
+      at = { x: rect.left, y: rect.bottom };
+    }
+    menu.showAtPosition(at);
+  }
+
+  /** Light the filter action while any filter narrows the queue. */
+  private updateFilterButton(): void {
+    this.filterBtn?.toggleClass("is-active", this.moduleFilter.size + this.typeFilter.size > 0);
   }
 
   scrollToCenter(el: HTMLElement): void {
@@ -705,22 +681,6 @@ export class ReviewView extends ItemView {
       };
       requestAnimationFrame(step);
     });
-  }
-
-  /** How far through the queue this session is. Hidden where there's no end to
-   * measure against: infinite mode, writing sessions, or a single card. */
-  private updateProgress(): void {
-    const el = this.progressEl;
-    if (!el) return;
-    // A reviewed card being revisited is in the queue but isn't left to do.
-    const left = new Set(this.dueCards.map(itemKey).filter(k => !this.reviewedKeys.has(k)));
-    const done = [...this.finishedKeys].filter(k => !left.has(k)).length;
-    const total = done + left.size;
-    el.toggleClass("iris-hidden", this.infiniteMode || this.writingQuestions || total < 2);
-    el.setAttr("aria-valuemax", String(total));
-    el.setAttr("aria-valuenow", String(done));
-    el.setAttr("aria-label", `${done} of ${total} done`);
-    el.querySelector<HTMLElement>(".iris-progress-fill")!.style.width = `${total > 0 ? (done / total) * 100 : 0}%`;
   }
 
   /**
@@ -763,9 +723,10 @@ export class ReviewView extends ItemView {
     this.currentItem = null;
     this.clearDoneCheck();
     this.ensureLayout();
-    this.updateNavButtons();
+    this.updateCardNavButtons();
     this.updateProgress();
     const body = this.scrollBody!;
+    clearHoverTooltips(body);
     body.empty();
 
     const card = body.createDiv({ cls: "iris-card iris-done-card" });
@@ -959,7 +920,7 @@ export class ReviewView extends ItemView {
     this.peekedAnswer = itemKey(item) === this.revisitKey;
     this.sessionShowCount.set(itemKey(item), (this.sessionShowCount.get(itemKey(item)) ?? 0) + 1);
     this.ensureLayout();
-    this.updateNavButtons();
+    this.updateCardNavButtons();
     this.updateProgress();
 
     const ai = aiEnabled(this.plugin);
@@ -973,6 +934,7 @@ export class ReviewView extends ItemView {
     const body = this.scrollBody!;
     // The review page shows exactly one card — the incoming one replaces
     // whatever was there, answered cards included.
+    clearHoverTooltips(body);
     body.empty();
 
     const cardFile = item.file;
@@ -1247,7 +1209,7 @@ export class ReviewView extends ItemView {
       await this.recordAndAdvance(file, correct, userAnswer, questionShown, elapsedMs, gapTerm, grade);
     } finally {
       this.queueBusy = false;
-      this.updateNavButtons();
+      this.updateCardNavButtons();
     }
   }
 
@@ -1279,7 +1241,7 @@ export class ReviewView extends ItemView {
       await this.advanceAfterRate();
     } finally {
       this.queueBusy = false;
-      this.updateNavButtons();
+      this.updateCardNavButtons();
     }
   }
 
@@ -1358,3 +1320,9 @@ export class ReviewView extends ItemView {
   }
 }
 
+/** Obsidian hides an aria-label tooltip on mouseleave, which never fires when
+ *  the hovered button is removed — so drop any tooltip left by the old card. */
+function clearHoverTooltips(el: HTMLElement): void {
+  const doc = el.ownerDocument;
+  doc.querySelectorAll(".tooltip").forEach((t) => t.remove());
+}

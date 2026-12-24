@@ -38,6 +38,13 @@
 .iris-badge-bottom-left  { bottom: 0; left: 0; }
 
 /* Review view */
+
+/* Prev/next in the pane header, with nowhere to go. */
+.view-actions .clickable-icon.is-disabled {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
 .iris-review {
   padding: 24px 24px 8px;
   display: flex;
@@ -113,38 +120,6 @@
   background: transparent;
   color: var(--text-muted);
   transform: none;
-}
-
-.iris-filter-wrap {
-  position: relative;
-}
-
-.iris-filter-dropdown {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  margin-top: 4px;
-  padding: 6px 8px;
-  background: var(--background-primary);
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 6px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
-  z-index: 10;
-  min-width: 120px;
-}
-
-.iris-filter-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 0;
-  font-size: 12px;
-  color: var(--text-normal);
-  white-space: nowrap;
-}
-
-.iris-filter-row label {
-  cursor: pointer;
 }
 
 .iris-progress {
