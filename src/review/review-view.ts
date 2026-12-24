@@ -553,6 +553,20 @@ export class ReviewView extends ItemView {
         .onClick(() => void onChange(!on)));
     };
 
+    if (this.writingQuestions) {
+      menu.addItem(item => item
+        .setSection("iris-mode")
+        .setTitle("Back to review")
+        .setIcon("layers")
+        .onClick(() => void this.loadDueCards()));
+    } else {
+      menu.addItem(item => item
+        .setSection("iris-mode")
+        .setTitle("Write questions by hand")
+        .setIcon("pencil")
+        .onClick(() => void this.startWritingQuestions()));
+    }
+
     toggle("Infinite mode", "infinity", this.infiniteMode, async () => {
       this.infiniteMode = !this.infiniteMode;
       this.shownVariants.clear();
@@ -790,6 +804,7 @@ export class ReviewView extends ItemView {
 
   renderDoneCard(): void {
     this.stopKeyboardWatch?.();
+    const wasWriting = this.writingQuestions;
     this.writingQuestions = false;
     this.currentItem = null;
     this.clearDoneCheck();
@@ -801,6 +816,16 @@ export class ReviewView extends ItemView {
     body.empty();
 
     const card = body.createDiv({ cls: "iris-card iris-done-card" });
+
+    if (wasWriting) {
+      // The end of a writing session. Review starts only when you ask: no
+      // polling here, so due cards never take over from writing on their own.
+      card.createEl("p", { text: "Every fact has questions." });
+      const review = card.createEl("button", { cls: "mod-cta", text: "Review due cards" });
+      review.addEventListener("click", () => void this.loadDueCards());
+      this.scrollToCenter(card);
+      return;
+    }
 
     // Distinguish "nothing due" from a misconfigured cards folder. If the
     // folder setting is blank or points at something that isn't a folder, the
@@ -916,6 +941,51 @@ export class ReviewView extends ItemView {
    */
   private async renderUnwrittenFacts(card: HTMLElement): Promise<void> {
     if (this.reviewScope?.kind === "card") return;
+    const unwritten = await this.collectUnwrittenFacts();
+    if (unwritten.length === 0) return;
+
+    const wrap = card.createDiv({ cls: "iris-waiting-groups" });
+    const row = wrap.createDiv({ cls: "iris-waiting-row" });
+    const n = unwritten.length;
+    row.createSpan({ cls: "iris-waiting-name", text: `${n} fact${n === 1 ? " has" : "s have"} no questions yet` });
+    const btn = row.createEl("button", { cls: "iris-waiting-start", text: "Write questions" });
+    btn.addEventListener("click", () => void this.startWriting(unwritten));
+  }
+
+  /**
+   * Switch this view to a writing session: one fact without questions at a
+   * time, each with the card form, and nothing to review in between. Back to
+   * review with the "Review due cards" button at the end, or the pane menu.
+   */
+  async startWritingQuestions(): Promise<void> {
+    await this.startWriting(await this.collectUnwrittenFacts());
+  }
+
+  private async startWriting(facts: ReviewItem[]): Promise<void> {
+    this.clearDoneCheck();
+    releaseCardKeys(this);
+    this.writingQuestions = true;
+    this.dueCards = facts;
+    this.currentItem = null;
+    this.backStack = [];
+    this.forwardStack = [];
+    this.reviewedKeys.clear();
+    this.finishedKeys.clear();
+    this.revisitKey = null;
+    this.committedVariants.clear();
+    this.committedNextKey = null;
+    await this.showNextCard();
+  }
+
+  /** Started facts in the current scope with no reviewable questions. */
+  private async collectUnwrittenFacts(): Promise<ReviewItem[]> {
+    if (this.reviewScope?.kind === "card") {
+      const file = this.app.vault.getAbstractFileByPath(this.reviewScope.value);
+      if (!(file instanceof TFile)) return [];
+      let variants: QAVariant[] = [];
+      try { variants = (await getParsedCached(this.app, file)).variants; } catch { /* none */ }
+      return variants.some(v => !v.suspended && !v.rephrase) ? [] : [{ file }];
+    }
     const mf = this.reviewScope ? undefined : activeModuleFilter(this.app, this.plugin.settings.cardsFolder, this.moduleFilter);
     const nf = this.reviewScope?.kind === "note" ? this.reviewScope.value : undefined;
     const files = this.filterByScope(getAllCards(this.app, this.plugin.settings.cardsFolder, mf, nf, true, this.blockedNotes));
@@ -927,20 +997,7 @@ export class ReviewView extends ItemView {
       } catch { /* unreadable card — treated as having no variants */ }
       if (!variants.some(v => !v.suspended && !v.rephrase)) unwritten.push({ file });
     }
-    if (unwritten.length === 0) return;
-
-    const wrap = card.createDiv({ cls: "iris-waiting-groups" });
-    const row = wrap.createDiv({ cls: "iris-waiting-row" });
-    const n = unwritten.length;
-    row.createSpan({ cls: "iris-waiting-name", text: `${n} fact${n === 1 ? " has" : "s have"} no questions yet` });
-    const btn = row.createEl("button", { cls: "iris-waiting-start", text: "Write questions" });
-    btn.addEventListener("click", async () => {
-      this.clearDoneCheck();
-      this.writingQuestions = true;
-      this.dueCards = unwritten;
-      this.finishedKeys.clear();
-      await this.showNextCard();
-    });
+    return unwritten;
   }
 
   /** Append a link that opens this plugin's settings tab. */
@@ -1018,18 +1075,25 @@ export class ReviewView extends ItemView {
         variants = (await getParsedCached(this.app, cardFile)).variants;
       } catch { /* unreadable card — treated as having no variants */ }
       const active = variants.filter(v => !v.suspended && !v.rephrase);
-      const variant = this.commitVariantFor(cardFile, active);
-      if (!variant) {
-        if (this.typeFilter.size > 0 && active.length > 0) {
-          // The card has reviewable variants, just none of the filtered types
-          // — skip it rather than offering to author a new one.
+      if (this.writingQuestions) {
+        // Writing session: only facts still without questions. One that got
+        // questions meanwhile (written elsewhere, or by the AI) drops out.
+        if (active.length > 0) {
           this.dueCards.shift();
-          this.clearCommit(cardFile.path);
           await this.showNextCard();
           return;
         }
-        // A captured fact with no usable variants yet — you write the card.
         await this.renderAuthorCard(cardFile);
+        return;
+      }
+      const variant = this.commitVariantFor(cardFile, active);
+      if (!variant) {
+        // No reviewable question (none written yet, flagged for a rewrite, or
+        // none of the filtered types): skip it. Review never stops to ask you
+        // to write a card; facts without questions wait for a writing session.
+        this.dueCards.shift();
+        this.clearCommit(cardFile.path);
+        await this.showNextCard();
         return;
       }
       this.markCommitSeen(cardFile, variant);
@@ -1059,14 +1123,10 @@ export class ReviewView extends ItemView {
     const active = variants.filter(v => !v.suspended && !v.rephrase);
     const variant = this.commitVariantFor(cardFile, active);
     if (!variant) {
-      // Still no cards after the writer's turn — an image, a fact it declined
-      // or one kept for hand-writing, or a failed call: you write the card,
-      // the same as with AI off, rather than the fact silently never coming up.
-      if (active.length === 0) {
-        await this.renderAuthorCard(cardFile);
-        return;
-      }
-      // Has reviewable cards, just none of the filtered types — skip it.
+      // Still no cards after the writer's turn (an image, a fact it declined
+      // or kept for hand-writing, a failed call), or none of the filtered
+      // types: skip it. A fact left without questions is offered in the
+      // writing session, not in the middle of review.
       this.dueCards.shift();
       this.clearCommit(cardFile.path);
       await this.showNextCard();
@@ -1080,10 +1140,11 @@ export class ReviewView extends ItemView {
   }
 
   /**
-   * The write-your-own-card interface (AI off): a captured fact came due with
-   * no variants yet. Shows the fact, a card-type picker, and the chosen type's
-   * fields; saving stores the variant on the card and reviews it immediately.
-   * "Later" pushes the fact to the back of the queue.
+   * The write-your-own-card interface, used only in a writing session (never
+   * mid-review): a fact with no reviewable questions. Shows the fact, a
+   * card-type picker, and the chosen type's fields; saving stores the variant
+   * on the card and moves on to the next fact. "Later" pushes the fact to the
+   * back of the queue.
    */
   private async renderAuthorCard(cardFile: TFile): Promise<void> {
     const body = this.scrollBody!;
@@ -1198,6 +1259,10 @@ export class ReviewView extends ItemView {
         this.plugin.qaCache.delete(cardFile.path);
         this.clearCommit(cardFile.path);
         card.remove();
+        // On to the next fact to write. The new card is due straight away, so
+        // it comes up in your next review, not here.
+        this.dueCards.shift();
+        this.updateCardNavButtons();
         await this.showNextCard();
       },
     });

@@ -72,6 +72,19 @@ export default class IrisCardsPlugin extends Plugin {
       callback: () => this.activateReviewView(),
     });
 
+    // Writing questions is its own session, apart from review: review skips
+    // facts that have no questions, and this is where you write them.
+    this.addCommand({
+      id: "write-questions",
+      name: "Write questions by hand",
+      icon: "pencil",
+      callback: async () => {
+        await this.activateReviewView();
+        const leaf = this.app.workspace.getLeavesOfType(VIEW_TYPE_REVIEW)[0];
+        if (leaf?.view instanceof ReviewView) await leaf.view.startWritingQuestions();
+      },
+    });
+
     this.addCommand({
       id: "open-card-library",
       name: "Open card library",
