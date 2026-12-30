@@ -1,3 +1,23 @@
+/* The accent can be any colour, including pure black or white. Used as a
+   foreground (text, borders, lines, the progress bar) one too close to the
+   background vanishes, so limit its lightness: a floor on dark themes, a
+   ceiling on light ones. It starts from the theme's own accent, so an accent
+   that already reads is left exactly as the theme has it. Fills with text on
+   them keep the raw accent: their --text-on-accent still contrasts. */
+body {
+  --iris-accent-fg: var(--interactive-accent);
+}
+
+@supports (color: oklch(from red l c h)) {
+  body.theme-dark {
+    --iris-accent-fg: oklch(from var(--interactive-accent) max(l, 0.6) c h);
+  }
+
+  body.theme-light {
+    --iris-accent-fg: oklch(from var(--interactive-accent) min(l, 0.7) c h);
+  }
+}
+
 /* Ribbon badge */
 .iris-ribbon-icon {
   position: relative;
@@ -137,7 +157,7 @@
   height: 100%;
   width: 0;
   border-radius: inherit;
-  background: var(--interactive-accent);
+  background: var(--iris-accent-fg);
   transition: width 0.3s ease-out;
 }
 
@@ -285,8 +305,8 @@ button.iris-rate-btn:hover {
 }
 
 .iris-rate-good {
-  color: var(--interactive-accent);
-  border-color: var(--interactive-accent);
+  color: var(--iris-accent-fg);
+  border-color: var(--iris-accent-fg);
 }
 
 .iris-rate-easy {
@@ -392,7 +412,7 @@ input.iris-answer-input:hover {
 }
 
 input.iris-answer-input:focus {
-  border-bottom-color: var(--interactive-accent);
+  border-bottom-color: var(--iris-accent-fg);
   box-shadow: none;
 }
 
@@ -411,7 +431,7 @@ input.iris-answer-input:disabled {
    revealed single-input answer lights up the same way. Underline-only inputs,
    so restyle the bottom border (not all four sides). */
 input.iris-answer-input.iris-answer-input-correct {
-  border-bottom-color: var(--interactive-accent) !important;
+  border-bottom-color: var(--iris-accent-fg) !important;
 }
 
 input.iris-answer-input.iris-answer-input-incorrect {
@@ -436,7 +456,7 @@ input.iris-answer-input.iris-answer-input-incorrect {
 }
 
 .iris-marking-correct {
-  color: var(--interactive-accent);
+  color: var(--iris-accent-fg);
 }
 
 .iris-marking-incorrect {
@@ -613,8 +633,8 @@ button.iris-card-icon {
 }
 
 .iris-list-input.iris-list-correct {
-  border-color: var(--interactive-accent) !important;
-  color: var(--interactive-accent) !important;
+  border-color: var(--iris-accent-fg) !important;
+  color: var(--iris-accent-fg) !important;
 }
 
 /* A non-correct row: either an item the user typed wrong, or an unrecalled
@@ -655,8 +675,8 @@ button.iris-card-icon {
 
 .iris-order-dragging { opacity: 0.3; }
 
-.iris-order-drop-above { border-top-color: var(--interactive-accent); }
-.iris-order-drop-below { border-bottom-color: var(--interactive-accent); }
+.iris-order-drop-above { border-top-color: var(--iris-accent-fg); }
+.iris-order-drop-below { border-bottom-color: var(--iris-accent-fg); }
 
 .iris-order-handle {
   color: var(--text-faint);
@@ -683,7 +703,7 @@ button.iris-card-icon {
 }
 
 .iris-order-correct {
-  border-color: var(--interactive-accent) !important;
+  border-color: var(--iris-accent-fg) !important;
   cursor: default;
 }
 
@@ -746,21 +766,21 @@ button.iris-card-icon {
 }
 
 .iris-match-linked {
-  border-color: var(--interactive-accent);
+  border-color: var(--iris-accent-fg);
 }
 
 .iris-match-selected {
-  border-color: var(--interactive-accent);
-  box-shadow: 0 0 0 2px var(--interactive-accent);
+  border-color: var(--iris-accent-fg);
+  box-shadow: 0 0 0 2px var(--iris-accent-fg);
 }
 
 .iris-match-line {
-  stroke: var(--interactive-accent);
+  stroke: var(--iris-accent-fg);
   stroke-width: 2;
 }
 
 .iris-match-dragline {
-  stroke: var(--interactive-accent);
+  stroke: var(--iris-accent-fg);
   stroke-width: 2;
   stroke-dasharray: 4 4;
 }
@@ -770,7 +790,7 @@ button.iris-card-icon {
 }
 
 .iris-match-correct {
-  border-color: var(--interactive-accent) !important;
+  border-color: var(--iris-accent-fg) !important;
 }
 
 .iris-match-incorrect {
@@ -1062,13 +1082,13 @@ textarea.iris-manual-card-input {
 .iris-occlusion-editor-box {
   position: absolute;
   background: rgba(80, 80, 80, 0.45);
-  border: 2px solid var(--text-accent);
+  border: 2px solid var(--iris-accent-fg);
   cursor: move;
   box-sizing: border-box;
 }
 .iris-occlusion-editor-box-selected {
   background: rgba(80, 80, 80, 0.65);
-  border-color: var(--interactive-accent);
+  border-color: var(--iris-accent-fg);
   z-index: 2;
 }
 .iris-occlusion-editor-box-label {
@@ -1214,7 +1234,7 @@ textarea.iris-manual-card-input {
 .iris-author-input:focus,
 .iris-author-input:hover {
   box-shadow: none;
-  border-color: var(--text-accent);
+  border-color: var(--iris-accent-fg);
 }
 
 .iris-author-input::placeholder {
@@ -1281,7 +1301,7 @@ button.iris-author-option-mark:hover {
 }
 
 button.iris-author-option-mark.iris-author-option-correct {
-  border-color: var(--text-accent);
+  border-color: var(--iris-accent-fg);
   border-width: 5px;
 }
 
@@ -1359,7 +1379,7 @@ button.iris-author-action:hover {
 }
 
 button.iris-author-action.iris-author-save {
-  color: var(--text-accent);
+  color: var(--iris-accent-fg);
 }
 
 button.iris-author-action.iris-author-confirm {
