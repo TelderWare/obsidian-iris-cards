@@ -25,6 +25,8 @@ export interface IrisCardsSettings {
   marker: "claude" | "jev";
   typesafeApiKey: string;
   autoMark: boolean;
+  // Accept a typed answer the moment it matches, without waiting for Enter.
+  acceptOnMatch: boolean;
   soundFeedback: boolean;
   flashFeedback: boolean;
   badgePosition: BadgePosition;
@@ -68,6 +70,7 @@ export const DEFAULT_SETTINGS: IrisCardsSettings = {
   marker: "claude",
   typesafeApiKey: "",
   autoMark: false,
+  acceptOnMatch: true,
   soundFeedback: true,
   flashFeedback: true,
   badgePosition: "bottom-left",
@@ -152,6 +155,7 @@ export class IrisCardsSettingTab extends PluginSettingTab {
     // ─── Cards ──────────────────────────────────────────────
     containerEl.createEl("h3", { text: "Cards" });
     addText("Cards folder", "Folder where Iris Cards are stored.", "cardsFolder", "Iris Cards");
+    addToggle("Accept answers as you type", "Accept a typed answer the moment it's right, without pressing Enter. Turn off to always confirm with Enter, so you can't find the answer by trial and error.", "acceptOnMatch");
     addToggle("Sound feedback", "Play a chime for correct and a buzz for incorrect.", "soundFeedback");
     addToggle("Flash feedback", "Flash the screen green or red on correct/incorrect.", "flashFeedback");
 
