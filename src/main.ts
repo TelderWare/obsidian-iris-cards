@@ -9,8 +9,9 @@ import { IrisCardsSettingTab, DEFAULT_SETTINGS, FSRS_MIN_SAMPLES, FSRS_AUTO_REFI
 import type { IrisCardsSettings } from "./settings";
 import { ReviewView, VIEW_TYPE_REVIEW, type ReviewScope } from "./review/review-view";
 import { openCardLibrary } from "./review/card-library";
+import { filterAskable } from "./review/askable";
 import { AudioReviewView, VIEW_TYPE_AUDIO } from "./review/audio-view";
-import { activeModuleFilter, countDueFromCache, estimateDueMinutes, getParentNoteName, setFSRSWeights } from "./scheduler";
+import { activeModuleFilter, estimateDueMinutes, getDueCards, getParentNoteName, setFSRSWeights } from "./scheduler";
 import { collectCardLogs, countSamples, optimizeFSRS } from "./fsrs-optimizer";
 import { CardStore } from "./card-store";
 import { type QAVariant } from "./types/exercises";
@@ -36,6 +37,7 @@ export default class IrisCardsPlugin extends Plugin {
   reviewViews: Set<ReviewView> = new Set();
   private ribbonIconEl: HTMLElement | null = null;
   private badgeEl: HTMLElement | null = null;
+  private badgeUpdateId = 0;
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -396,6 +398,7 @@ export default class IrisCardsPlugin extends Plugin {
   }
 
   onunload(): void {
+    this.badgeUpdateId++; // drop a badge update still in progress
     this.app.workspace.detachLeavesOfType(VIEW_TYPE_REVIEW);
     this.app.workspace.detachLeavesOfType(VIEW_TYPE_AUDIO);
   }
@@ -446,13 +449,19 @@ export default class IrisCardsPlugin extends Plugin {
     await this.saveSettings();
   }
 
-  updateBadge(knownCount?: number): void {
-    const pos = this.settings.badgePosition;
-    // Callers that just updated the queue pass their in-memory count and let
-    // us skip the folder scan. Without a hint we recompute from the metadata cache.
+  updateBadge(): void {
+    void this.refreshBadge();
+  }
+
+  /** Count what review would actually ask: due cards that have a question. */
+  private async refreshBadge(): Promise<void> {
+    const id = ++this.badgeUpdateId;
     const mf = activeModuleFilter(this.app, this.settings.cardsFolder, this.settings.reviewModuleFilter);
-    const count = knownCount
-      ?? countDueFromCache(this.app, this.settings.cardsFolder, 0, this.settings.desiredRetention, mf, new Set(this.settings.reviewBlockedNotes));
+    const due = getDueCards(this.app, this.settings.cardsFolder, 0, mf, this.settings.desiredRetention, undefined, new Set(this.settings.reviewBlockedNotes));
+    const count = (await filterAskable(this, due, new Set(this.settings.reviewTypeFilter))).length;
+    // A later update started while the cards were being read: it has the newer count.
+    if (id !== this.badgeUpdateId) return;
+    const pos = this.settings.badgePosition;
     syncFlashcardTask(this.app, count, estimateDueMinutes(this.app, this.settings.cardsFolder, count, mf));
     if (!this.ribbonIconEl) return;
     if (pos !== "off" && count > 0) {

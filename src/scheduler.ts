@@ -628,35 +628,6 @@ export function getAllCards(app: App, cardsFolder: string, moduleFilter?: Set<st
   return cards;
 }
 
-export function countDueFromCache(app: App, cardsFolder: string, offsetDays = 0, desiredRetention = 0.9, moduleFilter?: Set<string>, blockedNotes?: Set<string>): number {
-  let count = 0;
-  forEachCard(app, cardsFolder, (file, fm) => {
-    if (fm?.["all-suspended"]) return;
-    if (fm?.["waiting"]) return;
-    if (isFromBlockedNote(app, file, fm, blockedNotes)) return;
-    if (moduleFilter && moduleFilter.size > 0) {
-      const mod = getParentModule(app, fm);
-      if (!mod || !moduleFilter.has(mod)) return;
-    }
-    const lastReviewed = (fm?.["last-reviewed"] as string) ?? null;
-    const dt = elapsedDays(lastReviewed, offsetDays);
-    if (!isFinite(dt)) { if (isNewCardReady(file, offsetDays)) count++; return; }
-
-    const nextDue = fm?.["next-due"] as string | undefined;
-    if (nextDue) {
-      const dueTs = new Date(nextDue).getTime();
-      const now = Date.now() + offsetDays * MS_PER_DAY;
-      if (now >= dueTs) count++;
-      return;
-    }
-
-    const S = getStability(fm);
-    const interval = optimalInterval(S, desiredRetention);
-    if (dt >= interval) count++;
-  });
-  return count;
-}
-
 /** Fallback when no review-log entries carry timing data yet. */
 const DEFAULT_REVIEW_SECONDS = 20;
 

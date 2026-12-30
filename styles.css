@@ -614,6 +614,7 @@ button.iris-card-icon {
 
 .iris-list-input.iris-list-correct {
   border-color: var(--interactive-accent) !important;
+  color: var(--interactive-accent) !important;
 }
 
 /* A non-correct row: either an item the user typed wrong, or an unrecalled
@@ -1542,6 +1543,9 @@ button.iris-author-add-side:hover {
   justify-content: space-between;
   gap: 12px;
   padding: 6px 0;
+}
+
+.iris-waiting-row + .iris-waiting-row {
   border-top: 1px solid var(--background-modifier-border);
 }
 

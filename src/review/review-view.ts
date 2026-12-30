@@ -8,7 +8,8 @@ import { EXERCISE_TYPES, exerciseTypeLabel, type QAVariant } from "../types/exer
 import { renderCurrentCard, getParsedCached, invalidateParsedCache, releaseCardKeys } from "./renderers";
 import { buildCardAuthorForm, variantFactText } from "./card-author";
 import { factImagePath } from "../types/image-occlusion";
-import { aiEnabled, llmMarkingEnabled } from "../ai";
+import { aiEnabled } from "../ai";
+import { askableVariants, filterAskable } from "./askable";
 
 /**
  * Narrows a review session to a subset of cards: one note's cards, a single
@@ -96,6 +97,8 @@ export class ReviewView extends ItemView {
   /** finishedKeys.size when the end was last celebrated, so the done card can
    * be redrawn without setting it off again. */
   private celebratedCount = 0;
+  /** finishedKeys.size when the queue was last loaded. */
+  private finishedAtLoad = 0;
   /** The already-reviewed card currently being revisited, if any. */
   private revisitKey: string | null = null;
   /** The question last shown per card, so stepping back finds the same one. */
@@ -209,14 +212,9 @@ export class ReviewView extends ItemView {
    * happens when the card actually becomes current (see markCommitSeen).
    * Returns null when there are no usable variants.
    */
-  commitVariantFor(file: TFile, active: QAVariant[]): QAVariant | null {
-    if (!llmMarkingEnabled(this.plugin)) active = active.filter(v => v.exerciseType !== "List");
-    if (this.typeFilter.size > 0) active = active.filter(v => this.typeFilter.has(v.exerciseType));
+  commitVariantFor(file: TFile, variants: QAVariant[]): QAVariant | null {
+    const active = askableVariants(this.plugin, variants, this.typeFilter);
     if (active.length === 0) return null;
-    // "Correct the Mistake" presents a deliberately wrong statement, so it's a
-    // poor sole exposure to a fact. If suspension has left it as the only active
-    // type, skip the card rather than reviewing it on its own.
-    if (active.every(v => v.exerciseType === "Correct the Mistake")) return null;
     const existing = this.committedVariants.get(file.path);
     if (existing) {
       const stillActive = active.find(v => v.question === existing.question);
@@ -367,7 +365,12 @@ export class ReviewView extends ItemView {
     return (this.infiniteMode ? facts : easeIntoQueue(this.app, facts)).map(f => ({ file: f }));
   }
 
-  async loadDueCards(): Promise<void> {
+  /**
+   * Load the queue and show its first card. This starts a new session, with
+   * progress back at zero, unless `keepProgress`: narrowing or adding to the
+   * same session (a filter, starting a waiting fact) doesn't undo what's done.
+   */
+  async loadDueCards(keepProgress = false): Promise<void> {
     this.writingQuestions = false;
     this.dueCards = await this.fetchQueue();
     this.sessionShowCount.clear();
@@ -377,8 +380,8 @@ export class ReviewView extends ItemView {
     this.backStack = [];
     this.forwardStack = [];
     this.reviewedKeys.clear();
-    this.finishedKeys.clear();
-    this.celebratedCount = 0;
+    if (!keepProgress) this.finishedKeys.clear();
+    this.finishedAtLoad = this.celebratedCount = this.finishedKeys.size;
     this.revisitKey = null;
     this.lastShownVariants.clear();
     if (this.dueCards.length === 0) {
@@ -636,8 +639,9 @@ export class ReviewView extends ItemView {
             this.showCardFilterMenu(at);
             this.plugin.settings[settingKey] = [...selected];
             await this.plugin.saveSettings();
+            this.plugin.updateBadge();
             this.layoutReady = false;
-            await this.loadDueCards();
+            await this.loadDueCards(true);
           }));
       }
     };
@@ -664,8 +668,9 @@ export class ReviewView extends ItemView {
           this.plugin.settings.reviewModuleFilter = [];
           this.plugin.settings.reviewTypeFilter = [];
           await this.plugin.saveSettings();
+          this.plugin.updateBadge();
           this.layoutReady = false;
-          await this.loadDueCards();
+          await this.loadDueCards(true);
         }));
     }
 
@@ -737,7 +742,7 @@ export class ReviewView extends ItemView {
     this.updateFilterButton();
     this.plugin.updateBadge();
     this.layoutReady = false;
-    await this.loadDueCards();
+    await this.loadDueCards(true);
   }
 
   scrollToCenter(el: HTMLElement): void {
@@ -869,9 +874,13 @@ export class ReviewView extends ItemView {
 
     this.scrollToCenter(card);
 
-    // Poll for newly due cards
-    this.doneCheckInterval = window.setInterval(async () => {
-      const items = await this.fetchQueue();
+    // Poll for newly due cards. Only ones with a question to ask: the rest
+    // would be skipped straight back to this card, redrawing it every time.
+    const interval = window.setInterval(async () => {
+      const files = (await this.fetchQueue()).map(i => i.file);
+      const items = (await filterAskable(this.plugin, files, this.typeFilter)).map(file => ({ file }));
+      // Something else may have started while the cards were being read.
+      if (this.doneCheckInterval !== interval) return;
       if (items.length > 0) {
         this.clearDoneCheck();
         this.dueCards = items;
@@ -879,12 +888,14 @@ export class ReviewView extends ItemView {
         await this.showNextCard();
       }
     }, 10_000);
+    this.doneCheckInterval = interval;
   }
 
   /** "Yay!", a fanfare and confetti for reaching the end of the queue. Only
-   * after answering something: opening an empty queue isn't an achievement. */
+   * after answering something: opening an empty queue, or filtering down to
+   * one, isn't an achievement. */
   private celebrateEnd(card: HTMLElement): void {
-    if (this.finishedKeys.size === 0) return;
+    if (this.finishedKeys.size === this.finishedAtLoad) return;
     card.createEl("h2", { text: "Yay!" });
     if (this.finishedKeys.size <= this.celebratedCount) return;
     this.celebratedCount = this.finishedKeys.size;
@@ -924,7 +935,7 @@ export class ReviewView extends ItemView {
           reloaded = true;
           this.app.metadataCache.offref(ref);
           this.plugin.updateBadge();
-          void this.loadDueCards();
+          void this.loadDueCards(true);
         };
         const ref = this.app.metadataCache.on("changed", (f) => {
           if (f.path === g.nextPath) reload();
@@ -971,6 +982,7 @@ export class ReviewView extends ItemView {
     this.forwardStack = [];
     this.reviewedKeys.clear();
     this.finishedKeys.clear();
+    this.finishedAtLoad = this.celebratedCount = 0;
     this.revisitKey = null;
     this.committedVariants.clear();
     this.committedNextKey = null;
@@ -1074,11 +1086,10 @@ export class ReviewView extends ItemView {
       try {
         variants = (await getParsedCached(this.app, cardFile)).variants;
       } catch { /* unreadable card — treated as having no variants */ }
-      const active = variants.filter(v => !v.suspended && !v.rephrase);
       if (this.writingQuestions) {
         // Writing session: only facts still without questions. One that got
         // questions meanwhile (written elsewhere, or by the AI) drops out.
-        if (active.length > 0) {
+        if (variants.some(v => !v.suspended && !v.rephrase)) {
           this.dueCards.shift();
           await this.showNextCard();
           return;
@@ -1086,7 +1097,7 @@ export class ReviewView extends ItemView {
         await this.renderAuthorCard(cardFile);
         return;
       }
-      const variant = this.commitVariantFor(cardFile, active);
+      const variant = this.commitVariantFor(cardFile, variants);
       if (!variant) {
         // No reviewable question (none written yet, flagged for a rewrite, or
         // none of the filtered types): skip it. Review never stops to ask you
@@ -1119,9 +1130,7 @@ export class ReviewView extends ItemView {
 
     loadingCard.remove();
 
-    // Pool reviewable variants
-    const active = variants.filter(v => !v.suspended && !v.rephrase);
-    const variant = this.commitVariantFor(cardFile, active);
+    const variant = this.commitVariantFor(cardFile, variants);
     if (!variant) {
       // Still no cards after the writer's turn (an image, a fact it declined
       // or kept for hand-writing, a failed call), or none of the filtered

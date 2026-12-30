@@ -11,7 +11,7 @@ import { decodeSolveEquation, randomizeKnowns, evaluateFormula, roundToSigFigs, 
 import { decodeNumberRanges } from "../generators/correct-mistake";
 import { decodeOrderSteps, shuffleArray } from "../generators/order-steps";
 import { decodeRank } from "../generators/rank";
-import { decodeList, markList } from "../generators/list";
+import { decodeList, markListItem } from "../generators/list";
 import { decodePairs, isTypeableContent } from "../generators/pairs";
 import { decodeMatch, markMatch } from "../generators/match";
 import { decodeMultiStep } from "../generators/multi-step";
@@ -1494,9 +1494,25 @@ async function renderOrderSteps(a: RenderArgs): Promise<void> {
 
 // --- List (free-recall, unordered) ---
 
+/** One answer box of a list card. */
+interface ListRow {
+  input: HTMLInputElement;
+  state: "open" | "marking" | "correct" | "incorrect";
+  /** Index of the expected item this row has recalled, -1 while none. */
+  item: number;
+  /** Whether it recalled that item word for word, rather than by judgement. */
+  exact: boolean;
+  /** Settles when the row's current marking does. */
+  pending: Promise<void>;
+}
+
+/**
+ * Each item is marked on its own as it's entered, against the expected items
+ * no other row has recalled. The card's verdict still needs all of them.
+ */
 async function renderList(a: RenderArgs): Promise<void> {
   const { view, card, variant, controller } = a;
-  let l;
+  let l: ReturnType<typeof decodeList>;
   try {
     l = decodeList(variant.question, variant.answer);
   } catch {
@@ -1508,102 +1524,171 @@ async function renderList(a: RenderArgs): Promise<void> {
   await renderMd(a, l.prompt, questionSection.createDiv());
 
   const inputsEl = card.createDiv({ cls: "iris-list-inputs" });
-  const inputs: HTMLInputElement[] = [];
-  for (let i = 0; i < l.items.length; i++) {
-    const row = inputsEl.createDiv({ cls: "iris-list-row" });
-    const input = row.createEl("input", {
+  const rows: ListRow[] = l.items.map(() => ({
+    input: inputsEl.createDiv({ cls: "iris-list-row" }).createEl("input", {
       type: "text",
       cls: "iris-answer-input iris-list-input",
-    });
-    inputs.push(input);
-  }
+    }),
+    state: "open",
+    item: -1,
+    exact: false,
+    pending: Promise.resolve(),
+  }));
   const markingEl = card.createDiv({ cls: "iris-marking" });
   controller.prerenderRating();
 
-  controller.focus(inputs[0]);
+  controller.focus(rows[0].input);
 
-  const submit = async () => {
+  const setState = (row: ListRow, state: ListRow["state"]) => {
+    row.state = state;
+    // Read-only rather than disabled: disabling the focused box closes the
+    // keyboard on a phone.
+    row.input.readOnly = state !== "open";
+    row.input.toggleClass("iris-loading", state === "marking");
+    row.input.toggleClass("iris-list-correct", state === "correct");
+    row.input.toggleClass("iris-list-incorrect", state === "incorrect");
+  };
+
+  const expectedNorms = l.items.map(normalizeAnswer);
+  const holderOf = (item: number) => rows.find(r => r.item === item);
+  /** The expected item `norm` names word for word, unless a row already has. */
+  const exactItem = (norm: string) =>
+    expectedNorms.findIndex((e, i) => e === norm && !holderOf(i)?.exact);
+
+  /** Have the marker judge a row that isn't an exact match. */
+  const judge = async (row: ListRow): Promise<void> => {
+    const { anthropicApiKey, claudeModel } = view.plugin.settings;
+    for (;;) {
+      const free = l.items.map((_, i) => i).filter(i => !holderOf(i));
+      const mark = await markListItem(l.prompt, free.map(i => l.items[i]), row.input.value.trim(), anthropicApiKey, claudeModel);
+      if (!mark.ok) {
+        // Marking couldn't run: reopen the row so it can be tried again,
+        // instead of scoring it wrong.
+        setState(row, "open");
+        markingEl.setText(`Marking failed: ${mark.error}`);
+        markingEl.addClass("iris-marking-incorrect");
+        return;
+      }
+      const item = mark.value < 0 ? -1 : free[mark.value];
+      // Another row recalled this item meanwhile: judge against what's left.
+      if (item >= 0 && holderOf(item)) continue;
+      row.item = item;
+      setState(row, item >= 0 ? "correct" : "incorrect");
+      return;
+    }
+  };
+
+  const markRow = (row: ListRow) => {
+    if (!controller.locked) {
+      markingEl.setText("");
+      markingEl.removeClass("iris-marking-incorrect");
+    }
+    const item = exactItem(normalizeAnswer(row.input.value));
+    if (item < 0) {
+      setState(row, "marking");
+      row.pending = judge(row);
+      return;
+    }
+    // An exact answer has first claim on its item. A looser one that was
+    // credited with it is judged again against the others.
+    const looser = holderOf(item);
+    row.item = item;
+    row.exact = true;
+    setState(row, "correct");
+    if (looser) {
+      looser.item = -1;
+      setState(looser, "marking");
+      looser.pending = judge(looser);
+    }
+  };
+
+  const finish = async () => {
     if (!controller.begin()) return;
     // Lock height before mutating so revealing the answer/rating can't shift
     // the card — same pattern as renderInputCard.
     card.style.height = `${card.offsetHeight}px`;
 
+    markingEl.removeClass("iris-marking-incorrect");
     markingEl.addClass("iris-loading");
     markingEl.setText("Checking…");
 
-    const userItems = inputs.map(i => i.value.trim());
-    const apiKey = view.plugin.settings.anthropicApiKey;
-    const model = view.plugin.settings.claudeModel;
+    // Boxes left by tapping away rather than pressing Enter aren't marked yet.
+    // Empty ones close too, so nothing can be typed while the rest are marked.
+    for (const row of rows) {
+      if (row.state !== "open") continue;
+      if (row.input.value.trim()) markRow(row);
+      else row.input.readOnly = true;
+    }
+    while (rows.some(r => r.state === "marking")) await Promise.all(rows.map(r => r.pending));
+    markingEl.removeClass("iris-loading");
 
-    const mark = await markList(l.prompt, l.items, userItems, apiKey, model);
-    if (!mark.ok) {
-      // Marking couldn't run (e.g. keys out / backend unreachable). Surface the
-      // failure and let the user retry instead of scoring the card wrong and
-      // revealing the key. Same contract as renderInputCard.
+    const failed = rows.find(r => r.state === "open" && r.input.value.trim());
+    if (failed) {
+      // judge() has shown why. Let the learner try again.
+      for (const row of rows) if (row.state === "open") row.input.readOnly = false;
+      card.style.height = "";
       controller.abort();
-      markingEl.removeClass("iris-loading");
-      markingEl.setText(`Marking failed: ${mark.error}`);
-      markingEl.addClass("iris-marking-incorrect");
+      controller.focus(failed.input);
       return;
     }
-    const { results, missed } = mark.value;
 
     // Reveal each unrecalled item on a row the user didn't get right (empty or
     // wrong). Correct rows keep the user's answer. Counts always line up:
-    // missed.length === number of non-correct rows.
-    const missedQueue = [...missed];
-    inputs.forEach((inp, i) => {
-      inp.disabled = true;
-      if (results[i]) {
-        inp.addClass("iris-list-correct");
-        return;
-      }
-      const item = missedQueue.shift();
-      if (item != null) inp.value = item;
-      inp.addClass("iris-list-incorrect");
-    });
+    // one expected item is left over per non-correct row.
+    const missed = l.items.filter((_, i) => !holderOf(i));
+    for (const row of rows) {
+      row.input.disabled = true;
+      if (row.state === "correct") continue;
+      setState(row, "incorrect");
+      row.input.value = missed.shift() ?? row.input.value;
+    }
 
-    const allCorrect = results.every(Boolean);
-
-    markingEl.removeClass("iris-loading");
-    markingEl.setText(allCorrect ? (view.peekedAnswer ? "Correct (peeked)" : "Correct") : "Incorrect");
+    const right = rows.filter(r => r.state === "correct").length;
+    const allCorrect = right === rows.length;
+    markingEl.setText(allCorrect
+      ? (view.peekedAnswer ? "Correct (peeked)" : "Correct")
+      : `${right} of ${rows.length} correct`);
     markingEl.toggleClass("iris-marking-correct", allCorrect);
     markingEl.toggleClass("iris-marking-incorrect", !allCorrect);
 
     await controller.resolve(allCorrect);
   };
 
-  // Enter — or a perfect match auto-entered for you — advances to the next
-  // field and submits from the last, mirroring the single-box cards' Enter +
-  // autoSubmitOnMatch behaviour. The auto-enter path passes requireAllFilled so a
-  // perfect match in the last box never submits a partially-filled card; an
-  // explicit Enter keypress still submits whenever the user chooses.
-  const advance = (input: HTMLInputElement, requireAllFilled = false) => {
-    const idx = inputs.indexOf(input);
-    if (idx < inputs.length - 1) { inputs[idx + 1].focus(); return; }
-    if (requireAllFilled && inputs.some(i => !i.value.trim())) return;
-    void submit();
+  // Enter — or a perfect match auto-entered for you — marks the box and moves
+  // to the next open one. Enter with none below finishes the card, blanks and
+  // all; a perfect match goes back to an earlier blank instead, so it never
+  // submits a partially-filled card.
+  const enter = (row: ListRow, auto = false) => {
+    if (controller.locked) return;
+    if (row.state === "open" && row.input.value.trim()) markRow(row);
+    const open = rows.filter(r => r.state === "open" && r !== row);
+    const next = open.find(r => rows.indexOf(r) > rows.indexOf(row)) ?? (auto ? open[0] : undefined);
+    if (next) next.input.focus();
+    else void finish();
   };
-  const expectedNorms = l.items.map(normalizeAnswer);
 
-  inputs.forEach(input => {
+  rows.forEach(row => {
+    const { input } = row;
     // Same IME rule as the single-box card: never move focus or submit while a
     // word is still being composed — on Android that tears the composition and
     // yanks the field out from under the keyboard mid-type.
     let composing = false;
-    const autoAdvance = () => {
-      if (controller.done) return;
-      const norm = normalizeAnswer(input.value.trim());
-      if (norm && expectedNorms.includes(norm)) advance(input, true);
+    const autoEnter = () => {
+      if (row.state !== "open") return;
+      const norm = normalizeAnswer(input.value);
+      if (!norm || exactItem(norm) < 0) return;
+      // It may be the start of a longer item ("Iron" of "Iron oxide"), and a
+      // marked box can't be typed in. Leave that one to Enter.
+      if (expectedNorms.some((e, i) => e !== norm && e.startsWith(norm) && !holderOf(i))) return;
+      enter(row, true);
     };
     controller.on(input, "compositionstart", () => { composing = true; });
-    controller.on(input, "compositionend", () => { composing = false; autoAdvance(); });
+    controller.on(input, "compositionend", () => { composing = false; autoEnter(); });
     controller.on(input, "keydown", e => {
-      if (e.key === "Enter") { e.preventDefault(); advance(input); }
+      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); enter(row); }
     });
     controller.on(input, "input", () => {
-      if (composing) return;
-      autoAdvance();
+      if (!composing) autoEnter();
     });
   });
 }
