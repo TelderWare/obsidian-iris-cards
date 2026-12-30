@@ -555,8 +555,9 @@ interface RenderArgs {
  * acceptedAnswers), the same as the AI-marking path.
  *
  * With `opts.match`, a typed answer that exactly matches (after normalization)
- * auto-reveals as correct and offers the post-correct Hard/Good/Easy rating —
- * the manual-mode counterpart of `autoSubmitOnMatch`.
+ * reveals as correct and offers the post-correct Hard/Good/Easy rating — as
+ * soon as it's typed, or on Enter when the `acceptOnMatch` setting is off. The
+ * manual-mode counterpart of `autoSubmitOnMatch`.
  */
 async function renderManualReveal(
   a: RenderArgs, question: string | HTMLElement, answerMd: string,
@@ -628,28 +629,31 @@ async function renderManualReveal(
 
   if (showBtn) controller.on(showBtn, "click", () => reveal());
   if (input) {
-    controller.on(input, "keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); reveal(); }
-    });
-    if (opts.match?.length) {
-      const targets = opts.match.map(normalizeAnswer);
-      controller.on(input, "input", () => {
-        if (revealed || !targets.includes(normalizeAnswer(input!.value.trim()))) return;
-        // Exact match is the one unambiguous verdict in a self-graded reveal — color
-        // it green like the other card types. Non-exact answers stay uncolored
-        // because there's no judgment to base a color on.
-        input!.addClass("iris-answer-input-correct");
-        controller.feedback(true, false);
-        if (view.peekedAnswer) { reveal(); return; }
-        reveal(false);
-        const rating = card.createDiv({ cls: "iris-actions" });
-        controller.renderGradeButtons(rating, POST_GRADES, (grade) => {
-          void answer(true, typedAnswer(), opts.gapTerm, grade);
-        });
-        controller.addCheatButton(rating, opts.gapTerm);
-        if (controller.interactive) scrollActionsIntoView(rating);
+    const targets = (opts.match ?? []).map(normalizeAnswer);
+    const revealIfMatch = () => {
+      if (revealed || !targets.includes(normalizeAnswer(input!.value.trim()))) return;
+      // Exact match is the one unambiguous verdict in a self-graded reveal — color
+      // it green like the other card types. Non-exact answers stay uncolored
+      // because there's no judgment to base a color on.
+      input!.addClass("iris-answer-input-correct");
+      controller.feedback(true, false);
+      if (view.peekedAnswer) { reveal(); return; }
+      reveal(false);
+      const rating = card.createDiv({ cls: "iris-actions" });
+      controller.renderGradeButtons(rating, POST_GRADES, (grade) => {
+        void answer(true, typedAnswer(), opts.gapTerm, grade);
       });
-    }
+      controller.addCheatButton(rating, opts.gapTerm);
+      if (controller.interactive) scrollActionsIntoView(rating);
+    };
+    controller.on(input, "keydown", (e) => {
+      if (e.key !== "Enter" || e.shiftKey) return;
+      e.preventDefault();
+      // A blank answer is never a match, whatever the targets normalize to.
+      if (typedAnswer()) revealIfMatch();
+      reveal();
+    });
+    if (view.plugin.settings.acceptOnMatch) controller.on(input, "input", revealIfMatch);
     controller.focusInitial(input);
   }
 }
@@ -807,7 +811,7 @@ async function renderInputCard(a: RenderArgs, opts: InputOpts): Promise<void> {
     if (!correct) addAppealButton(a, userAnswer, markingEl);
   };
 
-  if (opts.autoSubmitOnMatch) {
+  if (opts.autoSubmitOnMatch && view.plugin.settings.acceptOnMatch) {
     const checker = opts.checkAnswer ?? isExactMatch;
     if (checker) {
       const maybeSubmit = () => {
@@ -1610,7 +1614,7 @@ async function renderList(a: RenderArgs): Promise<void> {
     // yanks the field out from under the keyboard mid-type.
     let composing = false;
     const autoAdvance = () => {
-      if (controller.done) return;
+      if (controller.done || !view.plugin.settings.acceptOnMatch) return;
       const norm = normalizeAnswer(input.value.trim());
       if (norm && expectedNorms.includes(norm)) advance(input, true);
     };
@@ -2109,9 +2113,11 @@ async function renderMultiStep(a: RenderArgs): Promise<void> {
     controller.on(input, "keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void reveal(); }
     });
-    controller.on(input, "input", () => {
-      if (!revealed && normalizeAnswer(input.value.trim()) === normalizeAnswer(step.answer)) void reveal();
-    });
+    if (view.plugin.settings.acceptOnMatch) {
+      controller.on(input, "input", () => {
+        if (!revealed && normalizeAnswer(input.value.trim()) === normalizeAnswer(step.answer)) void reveal();
+      });
+    }
     // First step follows the initial-autofocus rule; later steps keep focus
     // flowing since the user is already typing.
     if (i === 0) controller.focusInitial(input);
