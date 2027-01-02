@@ -4,6 +4,7 @@ import { parseQABlock } from "../types/qa-block";
 import { factImagePath } from "../types/image-occlusion";
 import { aiEnabled } from "../ai";
 import { getDueCards } from "../scheduler";
+import { limitNewCards } from "../review/askable";
 import { writeCardsFor, parentNoteOf } from "../agent/run";
 import { saveAgentCards, contextLineOf, AI_CARDS_KEY } from "../agent/save-cards";
 import { QUESTION_TYPES } from "../agent/question-types";
@@ -70,7 +71,8 @@ export class PregenManager {
   async pregenerateAll(): Promise<void> {
     if (!aiEnabled(this.plugin)) return;
     const apiKey = this.plugin.settings.anthropicApiKey;
-    const cards = await getDueCards(this.plugin.app, this.plugin.settings.cardsFolder, 0, undefined, this.plugin.settings.desiredRetention);
+    const due = getDueCards(this.plugin.app, this.plugin.settings.cardsFolder, 0, undefined, this.plugin.settings.desiredRetention);
+    const cards = await limitNewCards(this.plugin, due, new Set());
     for (const card of cards) {
       this.enqueuePregen(card, 0);
     }
@@ -162,9 +164,8 @@ export class PregenManager {
   /**
    * Queue every fact in the cards folder that has no cards yet, due or not,
    * so the writer covers them in the background. Skipped: facts the learner
-   * kept for hand-writing or the writer declined (`ai-cards`), images (their
-   * cards are hand-made), and grouped facts still waiting to be started —
-   * those are written when started, so nothing is spent on them up front.
+   * kept for hand-writing or the writer declined (`ai-cards`), and images
+   * (their cards are hand-made).
    * Returns how many were queued.
    */
   async queueFactsWithoutCards(): Promise<number> {
@@ -174,7 +175,7 @@ export class PregenManager {
     for (const file of this.plugin.app.vault.getMarkdownFiles()) {
       if (!file.path.startsWith(prefix) || this.plugin.qaCache.has(file.path)) continue;
       const fm = this.plugin.app.metadataCache.getFileCache(file)?.frontmatter;
-      if (fm?.["waiting"] || fm?.[AI_CARDS_KEY]) continue;
+      if (fm?.[AI_CARDS_KEY]) continue;
       let parsed;
       try { parsed = parseQABlock(await this.plugin.app.vault.cachedRead(file)); } catch { continue; }
       if (parsed.variants.length > 0 || !parsed.body.trim() || factImagePath(parsed.body)) continue;

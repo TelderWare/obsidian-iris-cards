@@ -1,6 +1,6 @@
 ﻿import { ItemView, MarkdownRenderer, Menu, Notice, Platform, TFile, TFolder, WorkspaceLeaf, setIcon } from "obsidian";
 import type IrisCardsPlugin from "../main";
-import { activeModuleFilter, getCardParentNotes, getDueCards, getAllCards, getModules, getParentNoteName, cardHasTag, cardForgettingScore, easeIntoQueue, getWaitingGroups } from "../scheduler";
+import { activeModuleFilter, getCardParentNotes, getDueCards, getAllCards, getModules, getParentNoteName, cardHasTag, cardForgettingScore, easeIntoQueue } from "../scheduler";
 import { playFeedbackSound, playYaySound } from "./feedback-sound";
 import { throwConfetti } from "./confetti";
 import { openCardLibrary } from "./card-library";
@@ -9,7 +9,7 @@ import { renderCurrentCard, getParsedCached, invalidateParsedCache, releaseCardK
 import { buildCardAuthorForm, variantFactText } from "./card-author";
 import { factImagePath } from "../types/image-occlusion";
 import { aiEnabled } from "../ai";
-import { askableVariants, filterAskable } from "./askable";
+import { askableVariants, filterAskable, limitNewCards } from "./askable";
 
 /**
  * Narrows a review session to a subset of cards: one note's cards, a single
@@ -355,20 +355,22 @@ export class ReviewView extends ItemView {
     }
     if (this.reviewScope?.runThrough) {
       // Card filenames are creation timestamps, so this is writing order.
-      const all = this.filterByScope(getAllCards(this.app, this.plugin.settings.cardsFolder, undefined, nf, true));
+      const all = this.filterByScope(getAllCards(this.app, this.plugin.settings.cardsFolder, undefined, nf));
       return all.sort((a, b) => a.basename.localeCompare(b.basename)).map(f => ({ file: f }));
     }
     const facts = this.filterByScope(this.infiniteMode
-      ? await getAllCards(this.app, this.plugin.settings.cardsFolder, mf, nf, true, this.blockedNotes)
-      : await getDueCards(this.app, this.plugin.settings.cardsFolder, 0, mf, this.plugin.settings.desiredRetention, nf, this.blockedNotes));
+      ? getAllCards(this.app, this.plugin.settings.cardsFolder, mf, nf, this.blockedNotes)
+      : getDueCards(this.app, this.plugin.settings.cardsFolder, 0, mf, this.plugin.settings.desiredRetention, nf, this.blockedNotes));
     // Infinite mode picks its own order as it goes.
-    return (this.infiniteMode ? facts : easeIntoQueue(this.app, facts)).map(f => ({ file: f }));
+    if (this.infiniteMode) return facts.map(f => ({ file: f }));
+    const allowed = await limitNewCards(this.plugin, facts, this.typeFilter);
+    return easeIntoQueue(this.app, allowed).map(f => ({ file: f }));
   }
 
   /**
    * Load the queue and show its first card. This starts a new session, with
-   * progress back at zero, unless `keepProgress`: narrowing or adding to the
-   * same session (a filter, starting a waiting fact) doesn't undo what's done.
+   * progress back at zero, unless `keepProgress`: narrowing the
+   * same session (a filter) doesn't undo what's done.
    */
   async loadDueCards(keepProgress = false): Promise<void> {
     this.writingQuestions = false;
@@ -868,7 +870,6 @@ export class ReviewView extends ItemView {
     } else {
       this.celebrateEnd(card);
       card.createEl("p", { text: "No cards due for review." });
-      void this.renderWaitingGroups(card);
       void this.renderUnwrittenFacts(card);
     }
 
@@ -904,49 +905,7 @@ export class ReviewView extends ItemView {
   }
 
   /**
-   * Groups with facts still waiting to be started, shown on the done card so
-   * new material is pulled in when the user has capacity, never pushed by a
-   * heuristic. Starting a group member clears its `waiting` flag; the new
-   * item is never-reviewed, so it's due immediately.
-   */
-  private async renderWaitingGroups(card: HTMLElement): Promise<void> {
-    const groups = getWaitingGroups(this.app, this.plugin.settings.cardsFolder);
-    if (groups.length === 0) return;
-    const wrap = card.createDiv({ cls: "iris-waiting-groups" });
-    wrap.createDiv({ cls: "iris-waiting-title", text: "Waiting to be started" });
-
-    for (const g of groups) {
-      const row = wrap.createDiv({ cls: "iris-waiting-row" });
-      row.createSpan({ cls: "iris-waiting-name", text: `${g.name} — ${g.started} of ${g.total} started` });
-      const btn = row.createEl("button", { cls: "iris-waiting-start", text: "Start next" });
-      btn.addEventListener("click", async () => {
-        const file = this.app.vault.getAbstractFileByPath(g.nextPath);
-        if (!(file instanceof TFile)) return;
-        btn.disabled = true;
-        await this.app.fileManager.processFrontMatter(file, (fm) => {
-          delete fm["waiting"];
-        });
-        // The due queue reads the metadata cache, which updates a beat after
-        // the frontmatter write — reload once the change lands (with a
-        // fallback so a missed event can't strand the view).
-        let reloaded = false;
-        const reload = () => {
-          if (reloaded) return;
-          reloaded = true;
-          this.app.metadataCache.offref(ref);
-          this.plugin.updateBadge();
-          void this.loadDueCards(true);
-        };
-        const ref = this.app.metadataCache.on("changed", (f) => {
-          if (f.path === g.nextPath) reload();
-        });
-        window.setTimeout(reload, 1500);
-      });
-    }
-  }
-
-  /**
-   * Started facts that have no reviewable questions yet — offered on
+   * Facts that have no reviewable questions yet — offered on
    * the done card so you can write them when you have time, rather than only
    * when each one happens to come due. Uses the same scope as the queue.
    */
@@ -989,7 +948,7 @@ export class ReviewView extends ItemView {
     await this.showNextCard();
   }
 
-  /** Started facts in the current scope with no reviewable questions. */
+  /** Facts in the current scope with no reviewable questions. */
   private async collectUnwrittenFacts(): Promise<ReviewItem[]> {
     if (this.reviewScope?.kind === "card") {
       const file = this.app.vault.getAbstractFileByPath(this.reviewScope.value);
@@ -1000,7 +959,7 @@ export class ReviewView extends ItemView {
     }
     const mf = this.reviewScope ? undefined : activeModuleFilter(this.app, this.plugin.settings.cardsFolder, this.moduleFilter);
     const nf = this.reviewScope?.kind === "note" ? this.reviewScope.value : undefined;
-    const files = this.filterByScope(getAllCards(this.app, this.plugin.settings.cardsFolder, mf, nf, true, this.blockedNotes));
+    const files = this.filterByScope(getAllCards(this.app, this.plugin.settings.cardsFolder, mf, nf, this.blockedNotes));
     const unwritten: ReviewItem[] = [];
     for (const file of files) {
       let variants: QAVariant[] = [];

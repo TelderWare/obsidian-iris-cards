@@ -1,6 +1,7 @@
 import { ItemView, TFile, WorkspaceLeaf, setIcon } from "obsidian";
 import type IrisCardsPlugin from "../main";
 import { activeModuleFilter, getDueCards, getAllCards, weightedForgettingPick } from "../scheduler";
+import { limitNewCards } from "./askable";
 import { type QAVariant } from "../types/exercises";
 import { getParsedCached } from "./renderers";
 import { AudioReviewController } from "./audio-controller";
@@ -84,19 +85,26 @@ export class AudioReviewView extends ItemView {
       return;
     }
 
-    this.loadQueue();
     this.controller = new AudioReviewController(this.plugin);
-    await this.next();
+    if (await this.loadQueue()) await this.next();
   }
 
-  private loadQueue(): void {
+  /** Fill the queue. False when the view closed or its session was restarted
+   * meanwhile, so the caller must leave it alone. */
+  private async loadQueue(): Promise<boolean> {
+    const session = this.session;
     const mf = activeModuleFilter(this.app, this.plugin.settings.cardsFolder, this.plugin.settings.reviewModuleFilter);
     const blocked = new Set(this.plugin.settings.reviewBlockedNotes);
-    this.dueCards = this.infiniteMode
-      ? getAllCards(this.app, this.plugin.settings.cardsFolder, mf, undefined, true, blocked)
+    const cards = this.infiniteMode
+      ? getAllCards(this.app, this.plugin.settings.cardsFolder, mf, undefined, blocked)
       : getDueCards(this.app, this.plugin.settings.cardsFolder, 0, mf, this.plugin.settings.desiredRetention, undefined, blocked);
+    // Audio review only asks Q&A cards, so only they take up the allowance.
+    const queue = this.infiniteMode ? cards : await limitNewCards(this.plugin, cards, new Set(["Q&A"]));
+    if (this.closed || session !== this.session) return false;
+    this.dueCards = queue;
     this.sessionShowCount.clear();
     this.committedNextPath = null;
+    return true;
   }
 
   /** Restart the session in the other mode. The old controller is destroyed
@@ -108,8 +116,7 @@ export class AudioReviewView extends ItemView {
     this.session++;
     this.controller?.destroy();
     this.controller = new AudioReviewController(this.plugin);
-    this.loadQueue();
-    await this.next();
+    if (await this.loadQueue()) await this.next();
   }
 
   /**

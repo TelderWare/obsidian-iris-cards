@@ -18,35 +18,20 @@ export function groupCards(plugin: IrisCardsPlugin, files: TFile[]): void {
 
 /**
  * Stamp `files` into `name`, in order, appending after the group's current
- * members. Cards already reviewed count as introduced and stay reviewable;
- * never-reviewed cards wait to be started one at a time — except the first
- * card of a brand-new group, which starts reviewable, same as bulk capture.
+ * members.
  */
 async function assignToGroup(plugin: IrisCardsPlugin, files: TFile[], name: string): Promise<void> {
   const cardsFolder = plugin.settings.cardsFolder.trim() || "Iris Cards";
-  const orders = getGroupOrders(plugin.app, cardsFolder);
-  const isNewGroup = !orders.has(name);
-  let order = orders.get(name) ?? 0;
-  let waitingCount = 0;
-  for (let i = 0; i < files.length; i++) {
+  let order = getGroupOrders(plugin.app, cardsFolder).get(name) ?? 0;
+  for (const file of files) {
     order++;
-    const first = isNewGroup && i === 0;
-    await plugin.app.fileManager.processFrontMatter(files[i], (fm) => {
+    await plugin.app.fileManager.processFrontMatter(file, (fm) => {
       fm["group"] = name;
       fm["group-order"] = order;
-      const reviewed = ((fm["repetitions"] as number | undefined) ?? 0) > 0 || !!fm["last-reviewed"];
-      if (!reviewed && !first) {
-        fm["waiting"] = true;
-        waitingCount++;
-      } else {
-        delete fm["waiting"];
-      }
     });
   }
   const n = files.length;
-  new Notice(waitingCount > 0
-    ? `Grouped ${n} card${n === 1 ? "" : "s"} into "${name}" — ${waitingCount} waiting to be started.`
-    : `Grouped ${n} card${n === 1 ? "" : "s"} into "${name}".`);
+  new Notice(`Grouped ${n} card${n === 1 ? "" : "s"} into "${name}".`);
 }
 
 /**
@@ -73,7 +58,7 @@ class GroupAssignModal extends Modal {
     this.setTitle(this.cardCount === 1 ? "Add to group" : "Group these cards");
     contentEl.createEl("p", {
       cls: "iris-group-name-desc",
-      text: `${this.cardCount} card${this.cardCount === 1 ? "" : "s"}. Unreviewed cards wait to be started one at a time; naming an existing group appends to it.`,
+      text: `${this.cardCount} card${this.cardCount === 1 ? "" : "s"}. Naming an existing group appends to it.`,
     });
 
     const input = contentEl.createEl("input", {

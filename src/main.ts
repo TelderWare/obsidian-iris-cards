@@ -9,7 +9,7 @@ import { IrisCardsSettingTab, DEFAULT_SETTINGS, FSRS_MIN_SAMPLES, FSRS_AUTO_REFI
 import type { IrisCardsSettings } from "./settings";
 import { ReviewView, VIEW_TYPE_REVIEW, type ReviewScope } from "./review/review-view";
 import { openCardLibrary } from "./review/card-library";
-import { filterAskable } from "./review/askable";
+import { filterAskable, limitNewCards } from "./review/askable";
 import { AudioReviewView, VIEW_TYPE_AUDIO } from "./review/audio-view";
 import { activeModuleFilter, estimateDueMinutes, getDueCards, getParentNoteName, setFSRSWeights } from "./scheduler";
 import { collectCardLogs, countSamples, optimizeFSRS } from "./fsrs-optimizer";
@@ -410,6 +410,8 @@ export default class IrisCardsPlugin extends Plugin {
     const known = Object.fromEntries(Object.entries(data).filter(([k]) => k in DEFAULT_SETTINGS));
     this.settings = Object.assign({}, DEFAULT_SETTINGS, known);
     this.settings.desiredRetention = Math.max(0.70, Math.min(0.97, this.settings.desiredRetention));
+    const npd = Math.floor(Number(this.settings.newCardsPerDay));
+    this.settings.newCardsPerDay = isFinite(npd) && npd >= 0 ? npd : DEFAULT_SETTINGS.newCardsPerDay;
     if (!MARKING_MODELS.includes(this.settings.claudeModel)) this.settings.claudeModel = DEFAULT_SETTINGS.claudeModel;
     if (this.settings.anthropicApiKey) {
       this.settings.anthropicApiKey = decryptSecret(this.settings.anthropicApiKey);
@@ -458,7 +460,9 @@ export default class IrisCardsPlugin extends Plugin {
     const id = ++this.badgeUpdateId;
     const mf = activeModuleFilter(this.app, this.settings.cardsFolder, this.settings.reviewModuleFilter);
     const due = getDueCards(this.app, this.settings.cardsFolder, 0, mf, this.settings.desiredRetention, undefined, new Set(this.settings.reviewBlockedNotes));
-    const count = (await filterAskable(this, due, new Set(this.settings.reviewTypeFilter))).length;
+    const typeFilter = new Set(this.settings.reviewTypeFilter);
+    const askable = await filterAskable(this, due, typeFilter);
+    const count = (await limitNewCards(this, askable, typeFilter)).length;
     // A later update started while the cards were being read: it has the newer count.
     if (id !== this.badgeUpdateId) return;
     const pos = this.settings.badgePosition;

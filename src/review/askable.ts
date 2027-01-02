@@ -2,6 +2,7 @@ import type { TFile } from "obsidian";
 import type IrisCardsPlugin from "../main";
 import type { QAVariant } from "../types/exercises";
 import { llmMarkingEnabled } from "../ai";
+import { newCardsRemaining } from "../scheduler";
 import { getParsedCached } from "./renderers";
 
 /**
@@ -30,4 +31,21 @@ export async function filterAskable(plugin: IrisCardsPlugin, files: TFile[], typ
     }
   }));
   return files.filter((_, i) => askable[i]);
+}
+
+/**
+ * Hold back never-reviewed cards beyond today's "New cards per day", keeping
+ * the oldest (filenames are creation timestamps). Cards already started are
+ * never limited. Ones with a question to ask come first: a fact nobody has
+ * written questions for yet mustn't use up the day's allowance.
+ */
+export async function limitNewCards(plugin: IrisCardsPlugin, files: TFile[], typeFilter: Set<string>): Promise<TFile[]> {
+  const { cardsFolder, newCardsPerDay } = plugin.settings;
+  const fresh = files.filter(f => !plugin.app.metadataCache.getFileCache(f)?.frontmatter?.["last-reviewed"]);
+  const remaining = newCardsRemaining(plugin.app, cardsFolder, newCardsPerDay);
+  if (fresh.length <= remaining) return files;
+  const askable = new Set(await filterAskable(plugin, fresh, typeFilter));
+  fresh.sort((a, b) => Number(askable.has(b)) - Number(askable.has(a)) || a.basename.localeCompare(b.basename));
+  const held = new Set(fresh.slice(remaining));
+  return files.filter(f => !held.has(f));
 }
