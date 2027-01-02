@@ -1,4 +1,4 @@
-import { type App, type Component, Component as ComponentImpl, Menu, Modal, TFile, MarkdownRenderer, View, setIcon } from "obsidian";
+import { type App, type Component, Component as ComponentImpl, Menu, Modal, TFile, MarkdownRenderer, Platform, View, setIcon } from "obsidian";
 import type IrisCardsPlugin from "../main";
 import { type ParsedQA, type QAVariant, type ExerciseType } from "../types/exercises";
 import { parseQABlock } from "../types/qa-block";
@@ -543,6 +543,32 @@ function renderMd(a: RenderArgs, md: string, el: HTMLElement): Promise<void> {
 }
 
 /**
+ * A box for typing an answer from memory, with the keyboard's help turned off.
+ * Word suggestions can give the answer away, and a keyboard that rewrites a
+ * committed word changes the answer being graded.
+ */
+function createAnswerInput(parent: HTMLElement, opts: { cls?: string; inputMode?: string } = {}): HTMLInputElement {
+  const attr: Record<string, string> = {
+    autocomplete: "off",
+    autocorrect: "off",
+    autocapitalize: "off",
+    spellcheck: "false",
+  };
+  if (opts.inputMode) attr.inputmode = opts.inputMode;
+  const input = parent.createEl("input", { type: "text", cls: "iris-answer-input", attr });
+  if (opts.cls) input.addClass(opts.cls);
+  // Android keyboards may ignore those attributes and suggest words anyway. They
+  // don't for a visible password, which is how Android's WebView describes a
+  // text box that was once a password box. Number pads are left alone: this
+  // would swap them for the full keyboard.
+  if (Platform.isAndroidApp && !opts.inputMode) {
+    input.type = "password";
+    input.type = "text";
+  }
+  return input;
+}
+
+/**
  * Manual (self-graded) mode: question -> [optional text input] -> reveal answer
  * -> Again/Hard/Good/Easy buttons.
  *
@@ -572,7 +598,7 @@ async function renderManualReveal(
   let input: HTMLInputElement | null = null;
   if (opts.input) {
     const inputSection = card.createDiv({ cls: "iris-user-answer" });
-    input = inputSection.createEl("input", { type: "text", cls: "iris-answer-input" });
+    input = createAnswerInput(inputSection);
   }
 
   // With an input, Enter is the reveal — the eye button would be redundant.
@@ -685,18 +711,7 @@ async function renderInputCard(a: RenderArgs, opts: InputOpts): Promise<void> {
   }
 
   const inputSection = card.createDiv({ cls: "iris-user-answer" });
-  // Predictive text is actively harmful here: an Android IME that rewrites a
-  // committed word is silently changing the answer being graded, and its
-  // re-commits are a source of scrambled input. Recall should be graded on what
-  // was actually typed.
-  const attrs: Record<string, string> = {
-    autocomplete: "off",
-    autocorrect: "off",
-    autocapitalize: "off",
-    spellcheck: "false",
-  };
-  if (opts.inputMode) attrs.inputmode = opts.inputMode;
-  const input = inputSection.createEl("input", { type: "text", cls: "iris-answer-input", attr: attrs });
+  const input = createAnswerInput(inputSection, { inputMode: opts.inputMode });
 
   // True between compositionstart and compositionend — on Android almost all
   // typing is composed, so anything that reads or replaces the value mid-word
@@ -1529,10 +1544,7 @@ async function renderList(a: RenderArgs): Promise<void> {
 
   const inputsEl = card.createDiv({ cls: "iris-list-inputs" });
   const rows: ListRow[] = l.items.map(() => ({
-    input: inputsEl.createDiv({ cls: "iris-list-row" }).createEl("input", {
-      type: "text",
-      cls: "iris-answer-input iris-list-input",
-    }),
+    input: createAnswerInput(inputsEl.createDiv({ cls: "iris-list-row" }), { cls: "iris-list-input" }),
     state: "open",
     item: -1,
     exact: false,
@@ -2152,7 +2164,7 @@ async function renderMultiStep(a: RenderArgs): Promise<void> {
     const questionSection = wrap.createDiv({ cls: "iris-question" });
     await renderMd(a, `**Step ${i + 1} of ${steps.length}:** ${step.question}`, questionSection.createDiv());
     const inputSection = wrap.createDiv({ cls: "iris-user-answer" });
-    const input = inputSection.createEl("input", { type: "text", cls: "iris-answer-input" });
+    const input = createAnswerInput(inputSection);
     const answerSection = wrap.createDiv({ cls: "iris-answer iris-hidden" });
     await renderMd(a, step.answer, answerSection.createDiv());
 
