@@ -27,6 +27,8 @@ function getTasksApi(app: App): IrisTasksApi | null {
 }
 
 export function syncFlashcardTask(app: App, dueCount: number, durationMin?: number): void {
+  // Iris Targets ticks off a Todoist flashcards task when this reaches zero.
+  app.workspace.trigger("iris-cards:due-changed", dueCount);
   const api = getTasksApi(app);
   if (!api) return;
   if (dueCount > 0) {
