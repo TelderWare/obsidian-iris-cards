@@ -1024,11 +1024,24 @@ async function renderChoiceCard(a: RenderArgs, opts: ChoiceOpts): Promise<void> 
   }
 }
 
+/** Most options a multiple-choice card shows at once, the right one included. */
+const MAX_MC_OPTIONS = 4;
+
+/**
+ * The options to show this time, shuffled. A card with more distractors than
+ * fit gets a random few, so they vary between reviews.
+ */
+function pickOptions<T extends { letter: string }>(options: T[], correct: string): T[] {
+  const right = options.filter(o => o.letter === correct);
+  const wrong = shuffleArray(options.filter(o => o.letter !== correct));
+  return shuffleArray([...right, ...wrong.slice(0, MAX_MC_OPTIONS - right.length)]);
+}
+
 async function renderMultipleChoice(a: RenderArgs): Promise<void> {
   const { view, cardFile, variant } = a;
   const mc = decodeMC(variant.question, variant.answer);
   const rs = view.getRenderState(cardFile, variant);
-  const order = getOrInit(rs, "shuffledOptions", () => shuffleArray(mc.options));
+  const order = getOrInit(rs, "shuffledOptions", () => pickOptions(mc.options, mc.correct));
   await renderChoiceCard(a, {
     questionMd: mc.question,
     options: order.map((o, i) => ({ label: o.text, value: o.letter, ariaLabel: `${o.text} [${i + 1}]` })),
@@ -1350,6 +1363,27 @@ async function renderSolveEquation(a: RenderArgs): Promise<void> {
 
 // --- Place in Order ---
 
+/** How long a wrong order stays up, marked, before it's rearranged. */
+const ORDER_REVEAL_DELAY_MS = 1000;
+const ORDER_SLIDE_MS = 700;
+
+/** Put `rows` in the given order within `listEl`, sliding each to its new place. */
+function slideIntoOrder(listEl: HTMLElement, rows: HTMLElement[]): void {
+  if (!listEl.isConnected) return; // already on to the next card
+  const before = rows.map(row => row.offsetTop);
+  listEl.append(...rows);
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  rows.forEach((row, i) => {
+    const offset = before[i] - row.offsetTop;
+    if (offset) {
+      row.animate(
+        [{ transform: `translateY(${offset}px)` }, { transform: "none" }],
+        { duration: ORDER_SLIDE_MS, easing: "ease-in-out" },
+      );
+    }
+  });
+}
+
 async function renderOrderSteps(a: RenderArgs): Promise<void> {
   const { view, card, cardFile, variant, controller } = a;
   let os;
@@ -1493,15 +1527,22 @@ async function renderOrderSteps(a: RenderArgs): Promise<void> {
 
     const correct = order.every((item, i) => item.text === os.steps[i]);
 
-    const rows = Array.from(listEl.querySelectorAll(".iris-order-row"));
+    const rows = Array.from(listEl.querySelectorAll<HTMLElement>(".iris-order-row"));
     rows.forEach((row, i) => {
       row.setAttribute("draggable", "false");
       row.addClass(order[i].text === os.steps[i] ? "iris-order-correct" : "iris-order-incorrect");
     });
 
-    const answerSection = card.createDiv({ cls: "iris-answer" });
-    const correctMd = os.steps.map((s, i) => `${i + 1}. ${s}`).join("\n");
-    await renderMd(a, correctMd, answerSection.createDiv());
+    if (!correct) {
+      // Steps already in place stay put, which also settles any repeated text.
+      const misplaced = rows.filter((_, i) => order[i].text !== os.steps[i]);
+      const textOf = new Map(rows.map((row, i) => [row, order[i].text]));
+      const sorted = os.steps.map((step, i) => {
+        if (order[i].text === step) return rows[i];
+        return misplaced.splice(misplaced.findIndex(row => textOf.get(row) === step), 1)[0];
+      });
+      window.setTimeout(() => slideIntoOrder(listEl, sorted), ORDER_REVEAL_DELAY_MS);
+    }
 
     const markingEl = card.createDiv({ cls: "iris-marking" });
     markingEl.setText(correct ? (view.peekedAnswer ? "Correct (peeked)" : "Correct") : "Incorrect");
